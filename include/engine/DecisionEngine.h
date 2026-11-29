@@ -11,10 +11,10 @@ struct DecisionPolicy{
 };
 class DecisionEngine{
 private:
-    // TODO 2: Khai báo biến thành viên lưu chính sách ra quyết định
+    // Khai báo biến thành viên lưu chính sách ra quyết định
     DecisionPolicy policy;
 public:
-    // TODO 3: Constructor nhận vào policy tùy chỉnh (mặc định DecisionPolicy())
+    // Constructor nhận vào policy tùy chỉnh (mặc định DecisionPolicy())
     explicit DecisionEngine(const DecisionPolicy& custom_policy=DecisionPolicy());
     void setPolicy(const DecisionPolicy& new_policy);
     const DecisionPolicy& getPolicy() const;

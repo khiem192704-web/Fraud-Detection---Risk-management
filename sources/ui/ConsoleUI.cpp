@@ -1,6 +1,6 @@
 #include "ui/ConsoleUI.h"
 #include "core/models/PaymentMethod.h"
-#include "bll/Auth.h"
+#include "bll/AuthService.h"
 #include "dal/AccountDAL.h"
 #include "dal/CustomerDAL.h"
 #include <iostream>
@@ -54,7 +54,7 @@ void ConsoleUI::printMenu() {
     std::cout << "Lua chon cua ban (1-5): ";
 }
 
-void ConsoleUI::runAutomatedScenarios(TransactionBLL& bll) {
+void ConsoleUI::runAutomatedScenarios(TransactionService& bll) {
     printInfo("\n>>> DANG KHOI CHAY 3 KICH BAN DEMO MAU <<<");
 
     // ---------------------------------------------------------
@@ -125,7 +125,7 @@ void ConsoleUI::runAutomatedScenarios(TransactionBLL& bll) {
     std::cout << "  - So du tai khoan Charlie: $" << accCharlie.getBalance() << " (Bao ve nguyen ven $8,000.00!)\n";
 }
 
-void ConsoleUI::runInteractiveMode(TransactionBLL& bll) {
+void ConsoleUI::runInteractiveMode(TransactionService& bll) {
     std::cout << "\n" << Color::BOLD << "--- NHAP THONG TIN GIAO DICH THU CONG ---" << Color::RESET << "\n";
 
     double amount = 0.0;
@@ -158,7 +158,7 @@ void ConsoleUI::runInteractiveMode(TransactionBLL& bll) {
     else printDanger("BLOCK (Bi chan do rui ro cao)");
 }
 
-void ConsoleUI::printReviewQueue(TransactionBLL& bll) {
+void ConsoleUI::printReviewQueue(TransactionService& bll) {
     std::cout << "\n" << Color::BOLD << "--- DANH SACH HO SO NGHI VAN TRONG PRIORITY QUEUE ---" << Color::RESET << "\n";
     std::cout << "Tong so vu viec can ra soat: " << bll.getReviewQueueSize() << "\n";
     if (bll.getReviewQueueSize() == 0) {
@@ -175,12 +175,12 @@ void ConsoleUI::printReviewQueue(TransactionBLL& bll) {
     }
 }
 
-void ConsoleUI::runAdminManagement(TransactionBLL& bll) {
+void ConsoleUI::runAdminManagement(TransactionService& bll) {
     printInfo("\n========================================================");
     printInfo("     CONG DANG NHAP QUAN TRI VIEN (ADMIN PORTAL)        ");
     printInfo("========================================================");
 
-    Auth auth;
+    AuthService auth;
     auth.loadFromDisk("data/admin.txt");
 
     std::string user, pass;

@@ -1,10 +1,10 @@
-#include "bll/TransactionBLL.h"
+#include "bll/TransactionService.h"
 #include "engine/rules/HighAmountRule.h"
 #include "engine/rules/VelocityRule.h"
 #include "engine/rules/DeviceRiskRule.h"
 #include "engine/rules/BlacklistRule.h"
 
-TransactionBLL::TransactionBLL() {
+TransactionService::TransactionService() {
     // Nạp dữ liệu tài khoản và khách hàng từ tầng DAL
     account_dal.loadFromFile("data/accounts.txt");
     customer_dal.loadFromFile("data/customers.txt");
@@ -18,11 +18,11 @@ TransactionBLL::TransactionBLL() {
     risk_engine.registerRule(blRule);
 }
 
-void TransactionBLL::addRule(IFraudRule* rule) {
+void TransactionService::addRule(IFraudRule* rule) {
     risk_engine.registerRule(rule);
 }
 
-TransactionResult TransactionBLL::processTransaction(Transaction& tx, Account& acc, const Customer& cust) {
+TransactionResult TransactionService::processTransaction(Transaction& tx, Account& acc, const Customer& cust) {
     TransactionResult res;
 
     // 1. Kiểm tra tính hợp lệ số tiền
@@ -89,7 +89,7 @@ TransactionResult TransactionBLL::processTransaction(Transaction& tx, Account& a
     return res;
 }
 
-TransactionResult TransactionBLL::processTransaction(Transaction& tx) {
+TransactionResult TransactionService::processTransaction(Transaction& tx) {
     TransactionResult res;
 
     // 1. Kiểm tra sự tồn tại của Tài khoản qua DAL

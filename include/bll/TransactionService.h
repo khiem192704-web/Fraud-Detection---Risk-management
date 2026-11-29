@@ -19,8 +19,8 @@ struct TransactionResult {
     RiskAssessment assessment;
 };
 
-// TransactionBLL: Lớp thực thi nghiệp vụ thanh toán (Business Logic Layer)
-class TransactionBLL {
+// TransactionService: Lớp thực thi nghiệp vụ thanh toán (Business Logic Layer)
+class TransactionService {
 private:
     RiskEngine risk_engine;
     DecisionEngine decision_engine;
@@ -30,7 +30,7 @@ private:
     PriorityQueue<RiskAssessment> review_queue;
 
 public:
-    TransactionBLL();
+    TransactionService();
 
     // Xử lý một giao dịch với thông tin tài khoản và khách hàng truyền trực tiếp
     TransactionResult processTransaction(Transaction& tx, Account& acc, const Customer& cust);
@@ -55,6 +55,3 @@ public:
 
     const std::vector<Transaction>& getHistory() const { return transaction_history; }
 };
-
-// Alias tương thích nếu cần
-using TransactionService = TransactionBLL;

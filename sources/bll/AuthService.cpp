@@ -1,4 +1,4 @@
-#include "bll/Auth.h"
+#include "bll/AuthService.h"
 #include <fstream>
 #include <sstream>
 #include <chrono>
@@ -22,11 +22,11 @@ namespace {
     }
 }
 
-Auth::Auth() {
+AuthService::AuthService() {
     loadFromDisk("data/admin.txt");
 }
 
-bool Auth::login(const std::string& username, const std::string& password) {
+bool AuthService::login(const std::string& username, const std::string& password) {
     if (trim(username) == admin_user.username && trim(password) == admin_user.password) {
         is_authenticated = true;
         current_session_user = admin_user.username;
@@ -36,24 +36,24 @@ bool Auth::login(const std::string& username, const std::string& password) {
     return false;
 }
 
-void Auth::logout() {
+void AuthService::logout() {
     is_authenticated = false;
     current_session_user = "";
 }
 
-bool Auth::isAuthenticated() const {
+bool AuthService::isAuthenticated() const {
     return is_authenticated;
 }
 
-const AdminUser& Auth::getCurrentUser() const {
+const AdminUser& AuthService::getCurrentUser() const {
     return admin_user;
 }
 
-std::string Auth::getSessionUsername() const {
+std::string AuthService::getSessionUsername() const {
     return current_session_user;
 }
 
-bool Auth::loadFromDisk(const std::string& path) {
+bool AuthService::loadFromDisk(const std::string& path) {
     std::ifstream file(path);
     if (!file.is_open()) return false;
 
@@ -80,7 +80,7 @@ bool Auth::loadFromDisk(const std::string& path) {
     return false;
 }
 
-bool Auth::saveToDisk(const std::string& path) const {
+bool AuthService::saveToDisk(const std::string& path) const {
     std::ofstream file(path);
     if (!file.is_open()) return false;
 
@@ -94,7 +94,7 @@ bool Auth::saveToDisk(const std::string& path) const {
     return true;
 }
 
-void Auth::setAdminCredentials(const std::string& u, const std::string& p, const std::string& f) {
+void AuthService::setAdminCredentials(const std::string& u, const std::string& p, const std::string& f) {
     admin_user.username = trim(u);
     admin_user.password = trim(p);
     admin_user.fullName = trim(f);

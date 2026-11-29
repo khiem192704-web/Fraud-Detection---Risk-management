@@ -10,14 +10,14 @@ struct AdminUser {
     std::string lastLogin{""};
 };
 
-class Auth {
+class AuthService {
 private:
     AdminUser admin_user;
     bool is_authenticated{false};
     std::string current_session_user{""};
 
 public:
-    Auth();
+    AuthService();
     bool login(const std::string& username, const std::string& password);
     void logout();
     bool isAuthenticated() const;
@@ -27,5 +27,3 @@ public:
     bool saveToDisk(const std::string& path = "data/admin.txt") const;
     void setAdminCredentials(const std::string&, const std::string&, const std::string&);
 };
-
-using AuthService = Auth;

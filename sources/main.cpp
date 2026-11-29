@@ -1,11 +1,11 @@
 #include "ui/ConsoleUI.h"
-#include "bll/TransactionBLL.h"
+#include "bll/TransactionService.h"
 #include <iostream>
 
 int main() {
     ConsoleUI::printBanner();
 
-    TransactionBLL bll;
+    TransactionService bll;
     int choice = 0;
 
     while (true) {

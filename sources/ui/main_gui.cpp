@@ -2,7 +2,7 @@
 #include <QFont>
 #include "ui/LoginDialog.h"
 #include "ui/MainWindow.h"
-#include "bll/Auth.h"
+#include "bll/AuthService.h"
 
 int main(int argc, char *argv[]) {
     QApplication app(argc, argv);

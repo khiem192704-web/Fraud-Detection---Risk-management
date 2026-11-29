@@ -1,5 +1,4 @@
-#ifndef EPFD_TEST_FRAMEWORK_HPP
-#define EPFD_TEST_FRAMEWORK_HPP
+#pragma once
 
 #include <iostream>
 #include <string>
@@ -112,5 +111,3 @@ struct TestRegistrar {
             throw std::runtime_error(oss.str()); \
         } \
     } while (0)
-
-#endif // EPFD_TEST_FRAMEWORK_HPP

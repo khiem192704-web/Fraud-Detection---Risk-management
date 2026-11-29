@@ -4,7 +4,7 @@
 #include <QLineEdit>
 #include <QPushButton>
 #include <QLabel>
-#include "bll/Auth.h"
+#include "bll/AuthService.h"
 #include "ui/I18n.h"
 
 class LoginDialog : public QDialog {

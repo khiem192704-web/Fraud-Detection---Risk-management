@@ -1,15 +1,15 @@
 #pragma once
 #include <string>
-#include "bll/TransactionBLL.h"
+#include "bll/TransactionService.h"
 
 class ConsoleUI {
 public:
     static void printBanner();
     static void printMenu();
-    static void runAutomatedScenarios(TransactionBLL& bll);
-    static void runInteractiveMode(TransactionBLL& bll);
-    static void printReviewQueue(TransactionBLL& bll);
-    static void runAdminManagement(TransactionBLL& bll);
+    static void runAutomatedScenarios(TransactionService& bll);
+    static void runInteractiveMode(TransactionService& bll);
+    static void printReviewQueue(TransactionService& bll);
+    static void runAdminManagement(TransactionService& bll);
 
     // Hỗ trợ in màu ANSI
     static void printSuccess(const std::string& msg);

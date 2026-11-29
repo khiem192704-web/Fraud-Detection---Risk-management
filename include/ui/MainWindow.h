@@ -17,8 +17,8 @@
 
 #include "ui/I18n.h"
 #include "ui/CustomWidgets.h"
-#include "bll/TransactionBLL.h"
-#include "bll/Auth.h"
+#include "bll/TransactionService.h"
+#include "bll/AuthService.h"
 #include "dal/AccountDAL.h"
 #include "dal/CustomerDAL.h"
 #include "dal/TransactionDAL.h"
