@@ -5,3 +5,4 @@ CUST_DAVID|David Pham|david@gmail.com|0933445566|Da Nang|Vietnam|16.0544|108.202
 CUST_EMMA|Emma Hoang|emma@gmail.com|0977889900|Can Tho|Vietnam|10.0452|105.747|0,20,0,ACC_005,DEV_EMMA_LAPTOP
 CUST_106|Pham Van D|user6@bank.vn|09050006|Da Nang|Vietnam|16.0544|108.202|0,10,1,ACC_CUST_106_1;ACC_CUST_106_2,
 CUST-007|Khiem|Khiem192704@gmail.com|0905-000-000|Da Nang|Vietnam|16.0544|108.202|3,10,1,ACC-6007,
+CUST-008|hoang|hoang123@gmail.com|0999999999|Da Nang|Vietnam|16.0544|108.202|2,10,1,ACC-6008;ACC-6009,

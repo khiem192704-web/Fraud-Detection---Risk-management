@@ -14,9 +14,12 @@
 #include <QVector>
 #include <algorithm>
 #include <cmath>
+#include "bll/AuthService.h"
+#include "bll/TransactionService.h"
 #include "dal/CustomerDAL.h"
 #include "dal/AccountDAL.h"
 #include "dal/TransactionDAL.h"
+#include "engine/rules/BlacklistRule.h"
 #include "core/common/Types.h"
 
 inline QString resolveEpfdDataPath(const QString& filename) {
@@ -147,54 +150,33 @@ struct MLWeightsRecord {
 class GuiAuthAdapter {
 public:
     GuiAuthAdapter() {
-        loadFromFile(resolveEpfdDataPath("admin.txt"));
+        auth_.loadFromDisk(resolveEpfdDataPath("admin.txt").toStdString());
     }
 
     bool login(const QString& user, const QString& pass) {
-        if (!admin_.username.isEmpty() &&
-            user.trimmed() == admin_.username &&
-            pass == admin_.password) {
-            authenticated_ = true;
-            admin_.lastLogin = QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm:ss");
+        if (auth_.login(user.toStdString(), pass.toStdString())) {
+            auth_.saveToDisk(resolveEpfdDataPath("admin.txt").toStdString());
             return true;
         }
         return false;
     }
 
     void logout() {
-        authenticated_ = false;
+        auth_.logout();
     }
 
-    bool isAuthenticated() const { return authenticated_; }
-    QString getSessionUsername() const { return admin_.username; }
-    QString getSessionFullName() const { return admin_.fullName; }
-    QString getSessionRole() const { return admin_.role; }
-    QString getSessionDepartment() const { return admin_.department; }
-    QString getLastLogin() const { return admin_.lastLogin; }
+    bool isAuthenticated() const { return auth_.isAuthenticated(); }
+    QString getSessionUsername() const { return QString::fromStdString(auth_.getCurrentUser().username); }
+    QString getSessionFullName() const { return QString::fromStdString(auth_.getCurrentUser().fullName); }
+    QString getSessionRole() const { return QString::fromStdString(auth_.getCurrentUser().role); }
+    QString getSessionDepartment() const { return QString::fromStdString(auth_.getCurrentUser().department); }
+    QString getLastLogin() const { return QString::fromStdString(auth_.getCurrentUser().lastLogin); }
+
+    AuthService& service() { return auth_; }
+    const AuthService& service() const { return auth_; }
 
 private:
-    void loadFromFile(const QString& path) {
-        QFile file(path);
-        if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) return;
-        QTextStream in(&file);
-        while (!in.atEnd()) {
-            const QString line = in.readLine().trimmed();
-            if (line.isEmpty() || line.startsWith("#")) continue;
-            const QStringList parts = line.split('|');
-            if (parts.size() >= 2) {
-                admin_.username = parts[0].trimmed();
-                admin_.password = parts[1].trimmed();
-                if (parts.size() >= 3) admin_.fullName = parts[2].trimmed();
-                if (parts.size() >= 4) admin_.role = parts[3].trimmed();
-                if (parts.size() >= 5) admin_.department = parts[4].trimmed();
-                if (parts.size() >= 6) admin_.lastLogin = parts[5].trimmed();
-                break;
-            }
-        }
-    }
-
-    AdminUserRecord admin_;
-    bool authenticated_ = false;
+    AuthService auth_;
 };
 
 class GuiBackendState {
@@ -208,6 +190,7 @@ public:
         loadTransactionsFromFile();
     }
 
+    TransactionService txService_;
     MLWeightsRecord mlWeights;
     QVector<RuleToggleRecord> rules;
     QVector<CustomerRecord> customers;
@@ -217,8 +200,6 @@ public:
     QVector<ReviewQueueItem> reviewQueue;
     QVector<BlacklistItemRecord> blacklistIps;
     QVector<BlacklistItemRecord> blacklistCards;
-    CustomerDAL customerDal_;
-    AccountDAL accountDal_;
 
     int countTotalSample = 0;
     int countApproved = 0;
@@ -232,6 +213,20 @@ public:
             if (r.ruleKey == key) return r.enabled;
         }
         return false;
+    }
+
+    void setRuleEnabled(const QString& key, bool enabled) {
+        for (auto& r : rules) {
+            if (r.ruleKey == key) {
+                r.enabled = enabled;
+                break;
+            }
+        }
+        for (IFraudRule* rule : txService_.getRiskEngine().getRules()) {
+            if (rule && QString::fromStdString(rule->getName()) == key) {
+                rule->setEnabled(enabled);
+            }
+        }
     }
 
     int countAccountsForCustomer(const QString& custId) const {
@@ -249,7 +244,7 @@ public:
                   });
     }
 
-    // Chạy 1 trong 3 kịch bản demo chuẩn của hệ thống và ghi trực tiếp vào data/transactions.csv
+    // Chạy 1 trong 3 kịch bản demo qua TransactionService::processTransaction() và ghi vào data/transactions.csv
     TransactionRowRecord runDemoScenario(int scenarioId) {
         TransactionRowRecord tx;
         const QDateTime now = QDateTime::currentDateTime();
@@ -270,8 +265,9 @@ public:
         };
 
         double distanceKm = 5.0;
+        double lat = 16.0544;
+        double lon = 108.2022;
         double profileScore = 10.0;
-        double rawRulePts = 0.0;
         QString city = "Da Nang";
         QString country = "VN";
         QString accountId = "ACC_001";
@@ -281,7 +277,6 @@ public:
         QString merchantId = "M_WINMART";
         QString merchantName = "WinMart Da Nang";
         QString merchantMcc = "5411";
-        QStringList triggered;
 
         if (scenarioId == 1) {
             tx.customerId = customers.isEmpty() ? "CUST_ALICE" : customers[0].customerId;
@@ -293,12 +288,13 @@ public:
             tx.deviceRisk = false;
             distanceKm = 4.2;
             profileScore = 5.0;
-            tx.primaryReason = "Normal pattern • Trusted device DEV_ALICE";
         } else if (scenarioId == 2) {
             tx.customerId = (customers.size() > 1) ? customers[1].customerId : "CUST_BOB";
             tx.customerName = findCustomerName(tx.customerId, "Bob Tran");
             accountId = findAccountFor(tx.customerId, "ACC_002");
             city = "Ho Chi Minh";
+            lat = 10.8231;
+            lon = 106.6300;
             tx.location = "Ho Chi Minh, VN";
             tx.amount = 1480.00;
             tx.velocity60s = 7;
@@ -311,27 +307,14 @@ public:
             merchantId = "M_SHOPEE";
             merchantName = "Shopee Mall";
             merchantMcc = "5311";
-            if (isRuleEnabled("VelocityRule")) {
-                rawRulePts += 30.0;
-                triggered << "VelocityRule (+30)";
-            }
-            if (isRuleEnabled("DeviceRiskRule")) {
-                rawRulePts += 30.0;
-                triggered << "DeviceRiskRule (+30)";
-            }
-            if (isRuleEnabled("BlacklistRule")) {
-                rawRulePts += 50.0;
-                triggered << "BlacklistRule (+50)";
-            }
-            tx.primaryReason = triggered.isEmpty()
-                ? "Rules disabled — ML Risk only"
-                : triggered.join(" + ");
         } else {
             tx.customerId = (customers.size() > 2) ? customers[2].customerId : "CUST_CHARLIE";
             tx.customerName = findCustomerName(tx.customerId, "Charlie Le");
             accountId = findAccountFor(tx.customerId, "ACC_003");
             city = "Paris";
             country = "FR";
+            lat = 48.8566;
+            lon = 2.3522;
             tx.location = "Casino Paris, FR";
             tx.amount = 8200.00;
             tx.velocity60s = 2;
@@ -344,43 +327,157 @@ public:
             merchantId = "M_CASINO";
             merchantName = "Casino Paris";
             merchantMcc = "7995";
-            if (isRuleEnabled("HighAmountRule")) {
-                rawRulePts += 25.0;
-                triggered << "HighAmountRule (+25)";
-            }
-            tx.primaryReason = triggered.isEmpty()
-                ? "Cross-border high value (Paris)"
-                : ("HighAmountRule ($8,200 > $3,000) + Geo Paris");
         }
 
-        // Công thức RiskEngine: 0.5 * normalized_rule_score + 0.4 * ml_score + 0.1 * profile_score
-        const double normalizedRule = std::min(100.0, rawRulePts);
-        tx.mlProbability = mlWeights.predictProbability(tx.amount, tx.velocity60s, distanceKm, tx.deviceRisk);
+        // Gọi TransactionService thật từ tầng BLL (RiskEngine + DecisionEngine + DAL)
+        Location loc(country.toStdString(), city.toStdString(), lat, lon);
+        Device dev(deviceId.toStdString(), deviceIp.toStdString(), tx.deviceRisk, tx.deviceRisk);
+        Merchant mer(merchantId.toStdString(), merchantName.toStdString(), merchantMcc.toStdString(), 5.0);
+        Timestamp tp = Timestamp(std::chrono::seconds(now.toSecsSinceEpoch()));
+
+        Transaction coreTx(tx.txId.toStdString(), TransactionType::BUY,
+                           tx.customerId.toStdString(), accountId.toStdString(),
+                           tx.amount, "USD", loc, dev, cardNumber.toStdString(), mer, tp);
+
+        TransactionResult res = txService_.processTransaction(coreTx);
+
+        tx.ruleScore = res.assessment.getRuleScore();
+        const double coreMl = res.assessment.getMlScore();
+        tx.mlProbability = (coreMl > 0.0)
+            ? (coreMl / 100.0)
+            : mlWeights.predictProbability(tx.amount, tx.velocity60s, distanceKm, tx.deviceRisk);
         const double mlScore = tx.mlProbability * 100.0;
-        tx.ruleScore = normalizedRule;
         tx.profileScore = profileScore;
-        tx.riskScore = std::clamp(0.5 * normalizedRule + 0.4 * mlScore + 0.1 * profileScore, 0.0, 100.0);
+        tx.riskScore = std::max(res.assessment.getCombinedScore(),
+                                std::clamp(0.5 * tx.ruleScore + 0.4 * mlScore + 0.1 * profileScore, 0.0, 100.0));
 
-        if (scenarioId == 2 && isRuleEnabled("VelocityRule")) {
-            tx.riskScore = std::max(tx.riskScore, 88.5);
-        } else if (scenarioId == 3 && isRuleEnabled("HighAmountRule")) {
-            tx.riskScore = std::clamp(tx.riskScore, 64.0, 76.5);
+        QStringList reasons;
+        for (const auto& r : res.assessment.getReasons()) {
+            reasons << QString::fromStdString(r);
         }
+        if (reasons.isEmpty() && !res.message.empty()) {
+            reasons << QString::fromStdString(res.message);
+        }
+        tx.primaryReason = reasons.join(" + ");
 
-        int statusCode = static_cast<int>(TransactionStatus::APPROVED);
+        int statusCode = static_cast<int>(coreTx.getStatus());
         int isFraudFlag = 0;
-        if (tx.riskScore > 79.99) {
+        DecisionAction finalAct = res.action;
+        if (finalAct == DecisionAction::BLOCK || tx.riskScore > 79.99) {
             tx.decision = "BLOCK";
             statusCode = static_cast<int>(TransactionStatus::BLOCKED);
             isFraudFlag = 1;
             countBlocked++;
-        } else if (tx.riskScore > 59.99) {
+        } else if (finalAct == DecisionAction::REVIEW || tx.riskScore > 59.99) {
             tx.decision = "REVIEW";
             statusCode = static_cast<int>(TransactionStatus::WAIT_REVIEW);
             countReview++;
-        } else if (tx.riskScore > 39.99) {
+        } else if (finalAct == DecisionAction::CHALLENGE || tx.riskScore > 39.99) {
             tx.decision = "CHALLENGE";
             statusCode = static_cast<int>(TransactionStatus::VERIFY_OTP);
+            countReview++;
+        } else {
+            tx.decision = "APPROVE";
+            statusCode = static_cast<int>(TransactionStatus::APPROVED);
+            countApproved++;
+        }
+        countTotalSample++;
+
+        // Đồng bộ số dư tài khoản sau khi TransactionService trừ tiền (nếu APPROVE)
+        if (res.success) {
+            txService_.getAccountDAL().saveToFile(resolveEpfdDataPath("accounts.txt").toStdString());
+            if (Account* updatedAcc = txService_.getAccountDAL().getById(accountId.toStdString())) {
+                for (auto& a : accounts) {
+                    if (a.accountId == accountId) {
+                        a.balance = updatedAcc->getBalance();
+                        break;
+                    }
+                }
+            }
+        }
+
+        recentTransactions.prepend(tx);
+        if (recentTransactions.size() > 100) recentTransactions.pop_back();
+
+        // Ghi trực tiếp giao dịch mới vào data/transactions.csv
+        appendTransactionToCsv(tx, 0, accountId, now.toSecsSinceEpoch(), city, country,
+                               deviceId, deviceIp, cardNumber, merchantId, merchantName,
+                               merchantMcc, statusCode, distanceKm, isFraudFlag);
+
+        // Nếu REVIEW hoặc BLOCK, thêm vào Cảnh báo ưu tiên và Hàng đợi rà soát
+        if (tx.decision == "BLOCK" || tx.decision == "REVIEW") {
+            addAlertAndReviewItem(tx, mlScore);
+        }
+        return tx;
+    }
+
+    TransactionRowRecord recordAccountTransaction(const QString& customerId,
+                                                  const QString& accountId,
+                                                  bool isDeposit,
+                                                  double amount) {
+        TransactionRowRecord tx;
+        const QDateTime now = QDateTime::currentDateTime();
+        tx.txId = QString("TXN-%1-%2").arg(now.toString("yyyyMMdd")).arg(txCounter++);
+        tx.timestamp = now.toString("HH:mm:ss");
+        tx.customerId = customerId;
+        tx.customerName = customerId;
+        QString city = "Da Nang";
+        QString riskTierStr = "NEW";
+        for (const auto& c : customers) {
+            if (c.customerId == customerId) {
+                tx.customerName = c.fullName;
+                if (!c.city.isEmpty()) city = c.city;
+                riskTierStr = c.riskTier;
+                break;
+            }
+        }
+        tx.location = QString("%1, VN").arg(city);
+        tx.amount = amount;
+        tx.velocity60s = 1;
+        tx.deviceRisk = false;
+
+        Location loc("Vietnam", city.toStdString(), 16.0544, 108.2022);
+        Device dev("DEV_COUNTER", "127.0.0.1", false, false);
+        Merchant mer("M_BANK_COUNTER", isDeposit ? "Counter Deposit" : "Counter Withdraw", "6011", 1.0);
+        Timestamp tp = Timestamp(std::chrono::seconds(now.toSecsSinceEpoch()));
+        const TransactionType txType = isDeposit ? TransactionType::TOPUP : TransactionType::WITHDRAW;
+
+        Transaction coreTx(tx.txId.toStdString(), txType,
+                           customerId.toStdString(), accountId.toStdString(),
+                           amount, "USD", loc, dev, "COUNTER_TX", mer, tp);
+
+        Customer* custPtr = txService_.getCustomerDAL().getById(customerId.toStdString());
+        Customer fallbackCust(customerId.toStdString(), tx.customerName.toStdString(), "", "", loc);
+        const Customer& custRef = custPtr ? *custPtr : fallbackCust;
+
+        RiskAssessment assessment = txService_.getRiskEngine().assessRisk(coreTx, custRef);
+        tx.ruleScore = assessment.getRuleScore();
+        const double coreMl = assessment.getMlScore();
+        tx.mlProbability = (coreMl > 0.0)
+            ? (coreMl / 100.0)
+            : mlWeights.predictProbability(amount, 1, 5.0, false);
+        const double mlScore = tx.mlProbability * 100.0;
+        tx.profileScore = (riskTierStr == "SUSPICIOUS" || riskTierStr == "BANNED") ? 70.0 : 10.0;
+        tx.riskScore = std::max(assessment.getCombinedScore(),
+                                std::clamp(0.5 * tx.ruleScore + 0.4 * mlScore + 0.1 * tx.profileScore, 0.0, 100.0));
+
+        QStringList reasons;
+        reasons << (isDeposit ? "Account Deposit (TOPUP)" : "Account Withdraw (WITHDRAW)");
+        for (const auto& r : assessment.getReasons()) {
+            reasons << QString::fromStdString(r);
+        }
+        tx.primaryReason = reasons.join(" + ");
+
+        int statusCode = static_cast<int>(TransactionStatus::APPROVED);
+        int isFraudFlag = 0;
+        if (!isDeposit && tx.riskScore > 79.99) {
+            tx.decision = "BLOCK";
+            statusCode = static_cast<int>(TransactionStatus::BLOCKED);
+            isFraudFlag = 1;
+            countBlocked++;
+        } else if (!isDeposit && tx.riskScore > 59.99) {
+            tx.decision = "REVIEW";
+            statusCode = static_cast<int>(TransactionStatus::WAIT_REVIEW);
             countReview++;
         } else {
             tx.decision = "APPROVE";
@@ -392,63 +489,64 @@ public:
         recentTransactions.prepend(tx);
         if (recentTransactions.size() > 100) recentTransactions.pop_back();
 
-        // Ghi trực tiếp giao dịch mới vào data/transactions.csv
-        appendTransactionToCsv(tx, accountId, now.toSecsSinceEpoch(), city, country,
-                               deviceId, deviceIp, cardNumber, merchantId, merchantName,
-                               merchantMcc, statusCode, distanceKm, isFraudFlag);
+        appendTransactionToCsv(tx, static_cast<int>(txType), accountId, now.toSecsSinceEpoch(),
+                               city, "VN", "DEV_COUNTER", "127.0.0.1", "COUNTER_TX",
+                               "M_BANK_COUNTER", isDeposit ? "Counter Deposit" : "Counter Withdraw",
+                               "6011", statusCode, 5.0, isFraudFlag);
 
-        // Nếu REVIEW hoặc BLOCK, thêm vào Cảnh báo ưu tiên và Hàng đợi rà soát
         if (tx.decision == "BLOCK" || tx.decision == "REVIEW") {
-            FraudAlertRecord alert;
-            alert.alertId = QString("ALT-%1").arg(alertCounter++, 4, 10, QChar('0'));
-            alert.ruleName = (scenarioId == 2) ? "VelocityRule" : "HighAmountRule";
-            alert.timeStr = tx.timestamp;
-            alert.score = tx.riskScore;
-            alert.title = (scenarioId == 2)
-                ? QString("Burst Velocity Blocked (%1)").arg(tx.customerName)
-                : QString("High-Value Foreign Tx (%1)").arg(tx.customerName);
-            alert.details = QString("%1 • $%2 • %3").arg(tx.txId).arg(tx.amount, 0, 'f', 2).arg(tx.location);
-            alert.severity = (tx.decision == "BLOCK") ? "critical" : "high";
-            priorityAlerts.prepend(alert);
-            if (priorityAlerts.size() > 6) priorityAlerts.pop_back();
-
-            ReviewQueueItem rq;
-            rq.txId = tx.txId;
-            rq.customerId = tx.customerId;
-            rq.amount = tx.amount;
-            rq.riskScore = tx.riskScore;
-            rq.ruleScore = tx.ruleScore;
-            rq.mlScore = mlScore;
-            rq.profileScore = tx.profileScore;
-            rq.primaryReason = tx.primaryReason;
-            rq.recommendedAction = tx.decision;
-            rq.detailLog = QString(
-                "Transaction ID : %1\n"
-                "Customer       : %2 (%3)\n"
-                "Location       : %4\n"
-                "Amount         : $%5 USD\n"
-                "Velocity (60s) : %6 tx/min | Device Risk: %7\n"
-                "--------------------------------------------------\n"
-                "Rule Score (50%)    : %8 / 100\n"
-                "ML Score   (40%)    : %9 / 100 (P=%10)\n"
-                "Profile    (10%)    : %11 / 100\n"
-                "FINAL RISK SCORE    : %12 -> %13\n"
-                "Primary Trigger     : %14"
-            ).arg(tx.txId, tx.customerId, tx.customerName, tx.location)
-             .arg(tx.amount, 0, 'f', 2)
-             .arg(tx.velocity60s)
-             .arg(tx.deviceRisk ? "HIGH (Emulator/Proxy)" : "LOW (Trusted)")
-             .arg(tx.ruleScore, 0, 'f', 1)
-             .arg(mlScore, 0, 'f', 1)
-             .arg(tx.mlProbability, 0, 'f', 4)
-             .arg(tx.profileScore, 0, 'f', 1)
-             .arg(tx.riskScore, 0, 'f', 1)
-             .arg(tx.decision, tx.primaryReason);
-
-            reviewQueue.push_back(rq);
-            sortReviewQueueDescending();
+            addAlertAndReviewItem(tx, mlScore);
         }
         return tx;
+    }
+
+    void addAlertAndReviewItem(const TransactionRowRecord& tx, double mlScore) {
+        FraudAlertRecord alert;
+        alert.alertId = QString("ALT-%1").arg(alertCounter++, 4, 10, QChar('0'));
+        alert.ruleName = tx.primaryReason.split(' ').first();
+        alert.timeStr = tx.timestamp;
+        alert.score = tx.riskScore;
+        alert.title = QString("%1 (%2)").arg(tx.decision == "BLOCK" ? "Blocked Tx" : "Review Required", tx.customerName);
+        alert.details = QString("%1 • $%2 • %3").arg(tx.txId).arg(tx.amount, 0, 'f', 2).arg(tx.location);
+        alert.severity = (tx.decision == "BLOCK") ? "critical" : "high";
+        priorityAlerts.prepend(alert);
+        if (priorityAlerts.size() > 6) priorityAlerts.pop_back();
+
+        ReviewQueueItem rq;
+        rq.txId = tx.txId;
+        rq.customerId = tx.customerId;
+        rq.amount = tx.amount;
+        rq.riskScore = tx.riskScore;
+        rq.ruleScore = tx.ruleScore;
+        rq.mlScore = mlScore;
+        rq.profileScore = tx.profileScore;
+        rq.primaryReason = tx.primaryReason;
+        rq.recommendedAction = tx.decision;
+        rq.detailLog = QString(
+            "Transaction ID : %1\n"
+            "Customer       : %2 (%3)\n"
+            "Location       : %4\n"
+            "Amount         : $%5 USD\n"
+            "Velocity (60s) : %6 tx/min | Device Risk: %7\n"
+            "--------------------------------------------------\n"
+            "Rule Score (50%)    : %8 / 100\n"
+            "ML Score   (40%)    : %9 / 100 (P=%10)\n"
+            "Profile    (10%)    : %11 / 100\n"
+            "FINAL RISK SCORE    : %12 -> %13\n"
+            "Primary Trigger     : %14"
+        ).arg(tx.txId, tx.customerId, tx.customerName, tx.location)
+         .arg(tx.amount, 0, 'f', 2)
+         .arg(tx.velocity60s)
+         .arg(tx.deviceRisk ? "HIGH (Emulator/Proxy)" : "LOW (Trusted)")
+         .arg(tx.ruleScore, 0, 'f', 1)
+         .arg(mlScore, 0, 'f', 1)
+         .arg(tx.mlProbability, 0, 'f', 4)
+         .arg(tx.profileScore, 0, 'f', 1)
+         .arg(tx.riskScore, 0, 'f', 1)
+         .arg(tx.decision, tx.primaryReason);
+
+        reviewQueue.push_back(rq);
+        sortReviewQueueDescending();
     }
 
     static CustomerRiskTier parseRiskTier(const QString& t) {
@@ -497,16 +595,16 @@ public:
         Customer c(rec.customerId.toStdString(), rec.fullName.toStdString(),
                    rec.email.toStdString(), rec.phone.toStdString(), loc,
                    parseRiskTier(rec.riskTier), rec.kycVerified);
-        customerDal_.insert(c);
-        customerDal_.saveToFile(resolveEpfdDataPath("customers.txt").toStdString());
+        txService_.getCustomerDAL().insert(c);
+        txService_.getCustomerDAL().saveToFile(resolveEpfdDataPath("customers.txt").toStdString());
     }
 
     void updateAndSaveCustomer(const CustomerRecord& rec) {
-        Customer* ptr = customerDal_.getById(rec.customerId.toStdString());
+        Customer* ptr = txService_.getCustomerDAL().getById(rec.customerId.toStdString());
         if (ptr) {
             ptr->setRiskTier(parseRiskTier(rec.riskTier));
             ptr->setKycVerified(rec.kycVerified);
-            customerDal_.saveToFile(resolveEpfdDataPath("customers.txt").toStdString());
+            txService_.getCustomerDAL().saveToFile(resolveEpfdDataPath("customers.txt").toStdString());
         }
     }
 
@@ -514,23 +612,23 @@ public:
         accounts.push_back(rec);
         Account a(rec.accountId.toStdString(), rec.customerId.toStdString(),
                   rec.balance, rec.currency.toStdString(), parseAccountStatus(rec.status));
-        accountDal_.insert(a);
-        accountDal_.saveToFile(resolveEpfdDataPath("accounts.txt").toStdString());
-        Customer* cust = customerDal_.getById(rec.customerId.toStdString());
+        txService_.getAccountDAL().insert(a);
+        txService_.getAccountDAL().saveToFile(resolveEpfdDataPath("accounts.txt").toStdString());
+        Customer* cust = txService_.getCustomerDAL().getById(rec.customerId.toStdString());
         if (cust) {
             cust->addLinkedAccount(rec.accountId.toStdString());
-            customerDal_.saveToFile(resolveEpfdDataPath("customers.txt").toStdString());
+            txService_.getCustomerDAL().saveToFile(resolveEpfdDataPath("customers.txt").toStdString());
         }
     }
 
     void updateAndSaveAccount(const AccountRecord& rec) {
-        Account* ptr = accountDal_.getById(rec.accountId.toStdString());
+        Account* ptr = txService_.getAccountDAL().getById(rec.accountId.toStdString());
         if (ptr) {
             ptr->setBalance(rec.balance);
             if (rec.status == "FROZEN") ptr->freeze();
             else if (rec.status == "CLOSED") ptr->close();
             else ptr->unfreeze();
-            accountDal_.saveToFile(resolveEpfdDataPath("accounts.txt").toStdString());
+            txService_.getAccountDAL().saveToFile(resolveEpfdDataPath("accounts.txt").toStdString());
         }
     }
 
@@ -541,6 +639,9 @@ public:
         if (file.open(QIODevice::Append | QIODevice::Text)) {
             QTextStream out(&file);
             out << type << ":" << val << "\n";
+        }
+        if (BlacklistRule* bl = txService_.getRiskEngine().getBlacklistRule()) {
+            bl->loadBlacklistFromFile(resolveEpfdDataPath("blacklist.txt").toStdString());
         }
     }
 
@@ -615,6 +716,7 @@ private:
     }
 
     void appendTransactionToCsv(const TransactionRowRecord& tx,
+                                  int typeCode,
                                   const QString& accountId,
                                   qint64 epochSec,
                                   const QString& city,
@@ -636,7 +738,7 @@ private:
         if (!existed) {
             out << "tx_id,type,customer_id,account_id,amount,currency,timestamp,city,country,latitude,longitude,device_id,device_ip,card_number,merchant_id,merchant_name,merchant_mcc,status,velocity_count,geo_distance_km,is_device_risk,is_fraud\n";
         }
-        out << tx.txId << ",0,"
+        out << tx.txId << "," << typeCode << ","
             << tx.customerId << ","
             << accountId << ","
             << QString::number(tx.amount, 'f', 2) << ",USD,"
@@ -655,8 +757,8 @@ private:
         customers.clear();
         accounts.clear();
 
-        if (customerDal_.loadFromFile(resolveEpfdDataPath("customers.txt").toStdString())) {
-            for (const auto& c : customerDal_.getAll()) {
+        if (txService_.getCustomerDAL().loadFromFile(resolveEpfdDataPath("customers.txt").toStdString())) {
+            for (const auto& c : txService_.getCustomerDAL().getAll()) {
                 customers.push_back({
                     QString::fromStdString(c.getCustomerId()),
                     QString::fromStdString(c.getFullName()),
@@ -669,8 +771,8 @@ private:
             }
         }
 
-        if (accountDal_.loadFromFile(resolveEpfdDataPath("accounts.txt").toStdString())) {
-            for (const auto& a : accountDal_.getAll()) {
+        if (txService_.getAccountDAL().loadFromFile(resolveEpfdDataPath("accounts.txt").toStdString())) {
+            for (const auto& a : txService_.getAccountDAL().getAll()) {
                 accounts.push_back({
                     QString::fromStdString(a.getAccountId()),
                     QString::fromStdString(a.getCustomerId()),
@@ -685,7 +787,11 @@ private:
     void initBlacklist() {
         blacklistIps.clear();
         blacklistCards.clear();
-        QFile file(resolveEpfdDataPath("blacklist.txt"));
+        const QString blPath = resolveEpfdDataPath("blacklist.txt");
+        if (BlacklistRule* bl = txService_.getRiskEngine().getBlacklistRule()) {
+            bl->loadBlacklistFromFile(blPath.toStdString());
+        }
+        QFile file(blPath);
         if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) return;
         QTextStream in(&file);
         while (!in.atEnd()) {

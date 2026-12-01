@@ -1253,12 +1253,7 @@ void MainWindow::handleRunDemoScenario(int scenarioId) {
 }
 
 void MainWindow::handleRuleToggled(const QString& ruleKey, bool enabled) {
-    for (auto& r : state_.rules) {
-        if (r.ruleKey == ruleKey) {
-            r.enabled = enabled;
-            break;
-        }
-    }
+    state_.setRuleEnabled(ruleKey, enabled);
 }
 
 // ============================================================================
@@ -1430,10 +1425,15 @@ void MainWindow::handleAccountDeposit() {
             }
             a.balance += amt;
             state_.updateAndSaveAccount(a);
+            state_.recordAccountTransaction(a.customerId, a.accountId, true, amt);
             break;
         }
     }
     refreshLinkedAccountsTable(selectedCustomerId());
+    refreshDashboardWidgets();
+    refreshRecentTable();
+    refreshPriorityAlerts();
+    refreshReviewQueueTable();
 }
 
 void MainWindow::handleAccountWithdraw() {
@@ -1456,10 +1456,15 @@ void MainWindow::handleAccountWithdraw() {
             }
             a.balance -= amt;
             state_.updateAndSaveAccount(a);
+            state_.recordAccountTransaction(a.customerId, a.accountId, false, amt);
             break;
         }
     }
     refreshLinkedAccountsTable(selectedCustomerId());
+    refreshDashboardWidgets();
+    refreshRecentTable();
+    refreshPriorityAlerts();
+    refreshReviewQueueTable();
 }
 
 void MainWindow::handleAccountFreeze() {

@@ -1,3 +1,2 @@
-# PBL2 Admin Credentials
-# Format: username|password|full_name|role|department|last_login
-admin|admin123|Super Administrator|RISK_ADMIN|Fraud Risk Operations|
+# username|password|full_name|role|department|last_login
+admin|admin123|Super Administrator|RISK_ADMIN|Fraud Risk Operations|2026-12-01 13:10:01
