@@ -65,6 +65,7 @@ public:
             resize(capacity*2);
         }
         int index=(frontIndex+count)%capacity;
+        frontIndex = index;
         data[index]=value;
         count++;
     }

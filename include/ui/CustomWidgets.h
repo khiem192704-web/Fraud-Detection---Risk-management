@@ -1,284 +1,403 @@
-#pragma once
+#ifndef EPFD_UI_CUSTOMWIDGETS_H
+#define EPFD_UI_CUSTOMWIDGETS_H
 
-#include <QWidget>
+#include "ui/NeonTheme.h"
+
+#include <QAbstractButton>
+#include <QColor>
+#include <QFont>
+#include <QLinearGradient>
 #include <QPainter>
 #include <QPainterPath>
-#include <vector>
+#include <QPen>
+#include <QPointF>
+#include <QRectF>
 #include <QString>
-#include "ui/I18n.h"
+#include <QStringList>
+#include <QVector>
+#include <QWidget>
+#include <algorithm>
+#include <cmath>
 
-/**
- * @brief Widget vẽ biểu đồ đường tia (Sparkline) nhỏ gọn bên trong các thẻ KPI
- */
+// ============================================================================
+// 1. SparklineWidget — Biểu đồ đường mini phát sáng Neon cho 4 thẻ KPI
+// ============================================================================
 class SparklineWidget : public QWidget {
-private:
-    std::vector<double> data_;
-    QColor lineColor_;
-    QColor fillColor_;
-
+    Q_OBJECT
 public:
-    explicit SparklineWidget(const std::vector<double>& data, QColor color, QWidget* parent = nullptr)
-        : QWidget(parent), data_(data), lineColor_(color) {
-        fillColor_ = lineColor_;
-        fillColor_.setAlpha(35);
-        setFixedHeight(38);
-        setMinimumWidth(80);
+    explicit SparklineWidget(const QColor& lineColor = QColor(NeonTheme::NEON_CYAN), QWidget* parent = nullptr)
+        : QWidget(parent), color_(lineColor) {
+        setMinimumSize(86, 36);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
     }
 
-    void setData(const std::vector<double>& data) {
-        data_ = data;
+    void setData(const QVector<double>& points) {
+        points_ = points;
+        update();
+    }
+
+    void appendValue(double v) {
+        points_.push_back(v);
+        if (points_.size() > 14) {
+            points_.pop_front();
+        }
+        update();
+    }
+
+    void setLineColor(const QColor& c) {
+        color_ = c;
         update();
     }
 
 protected:
-    void paintEvent(QPaintEvent* /*event*/) override {
-        if (data_.size() < 2) return;
+    void paintEvent(QPaintEvent*) override {
+        if (points_.size() < 2) return;
+
         QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing);
-        p.setRenderHint(QPainter::TextAntialiasing);
+        p.setRenderHint(QPainter::Antialiasing, true);
 
-        double minV = data_[0], maxV = data_[0];
-        for (double v : data_) {
-            if (v < minV) minV = v;
-            if (v > maxV) maxV = v;
+        const double padX = 4.0;
+        const double padY = 5.0;
+        const double w = width() - 2.0 * padX;
+        const double h = height() - 2.0 * padY;
+        if (w <= 2.0 || h <= 2.0) return;
+
+        auto [minIt, maxIt] = std::minmax_element(points_.begin(), points_.end());
+        double minV = *minIt;
+        double maxV = *maxIt;
+        double span = (maxV - minV) < 1e-6 ? 1.0 : (maxV - minV);
+
+        QPainterPath linePath;
+        QPainterPath fillPath;
+        QVector<QPointF> coords;
+        coords.reserve(points_.size());
+
+        for (int i = 0; i < points_.size(); ++i) {
+            double x = padX + (w * i) / (points_.size() - 1);
+            double norm = (points_[i] - minV) / span;
+            double y = padY + h * (1.0 - norm);
+            coords.push_back(QPointF(x, y));
         }
-        if (maxV == minV) maxV += 1.0;
 
-        int w = width() - 8;
-        int h = height() - 8;
-        int pad = 4;
-
-        QPainterPath path;
-        QPainterPath areaPath;
-
-        for (size_t i = 0; i < data_.size(); ++i) {
-            double x = pad + (static_cast<double>(i) / (data_.size() - 1)) * w;
-            double norm = (data_[i] - minV) / (maxV - minV);
-            double y = pad + (1.0 - norm) * h;
-
-            if (i == 0) {
-                path.moveTo(x, y);
-                areaPath.moveTo(x, height());
-                areaPath.lineTo(x, y);
-            } else {
-                path.lineTo(x, y);
-                areaPath.lineTo(x, y);
-            }
+        linePath.moveTo(coords.first());
+        for (int i = 1; i < coords.size(); ++i) {
+            const QPointF prev = coords[i - 1];
+            const QPointF curr = coords[i];
+            const double midX = (prev.x() + curr.x()) * 0.5;
+            linePath.cubicTo(QPointF(midX, prev.y()), QPointF(midX, curr.y()), curr);
         }
-        areaPath.lineTo(pad + w, height());
-        areaPath.closeSubpath();
 
-        // Vẽ mảng bóng mờ dưới đường
-        p.fillPath(areaPath, fillColor_);
+        fillPath = linePath;
+        fillPath.lineTo(coords.last().x(), height() - 2.0);
+        fillPath.lineTo(coords.first().x(), height() - 2.0);
+        fillPath.closeSubpath();
 
-        // Vẽ đường viền
-        QPen pen(lineColor_, 2.0);
-        pen.setCapStyle(Qt::RoundCap);
-        pen.setJoinStyle(Qt::RoundJoin);
-        p.setPen(pen);
-        p.drawPath(path);
+        QLinearGradient grad(0, padY, 0, height());
+        QColor topC = color_;
+        topC.setAlpha(72);
+        QColor botC = color_;
+        botC.setAlpha(0);
+        grad.setColorAt(0.0, topC);
+        grad.setColorAt(1.0, botC);
+        p.fillPath(fillPath, grad);
+
+        // Lớp Neon Outer Glow
+        QColor glowC = color_;
+        glowC.setAlpha(55);
+        p.setPen(QPen(glowC, 5.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.drawPath(linePath);
+
+        // Đường nét chính sắc nét
+        p.setPen(QPen(color_, 2.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+        p.drawPath(linePath);
+
+        // Chấm sáng ở điểm cuối
+        p.setBrush(color_);
+        p.setPen(Qt::NoPen);
+        p.drawEllipse(coords.last(), 2.8, 2.8);
     }
+
+private:
+    QVector<double> points_;
+    QColor color_;
 };
 
-/**
- * @brief Widget vẽ biểu đồ đường "Giao dịch theo thời gian" với 2 đường hợp lệ & nghi vấn
- */
+// ============================================================================
+// 2. TrendChartWidget — Biểu đồ 2 chuỗi (Hợp lệ vs Đáng ngờ) vẽ bằng QPainter
+// ============================================================================
 class TrendChartWidget : public QWidget {
-private:
-    std::vector<QString> dates_{"17/06", "18/06", "19/06", "20/06", "21/06", "22/06", "23/06", "24/06"};
-    std::vector<double> validSeries_{95, 105, 130, 125, 140, 135, 155, 195};
-    std::vector<double> fraudSeries_{10, 12, 18, 15, 20, 25, 22, 38};
-
+    Q_OBJECT
 public:
     explicit TrendChartWidget(QWidget* parent = nullptr) : QWidget(parent) {
-        setMinimumHeight(175);
+        setMinimumHeight(190);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
     }
 
-    void setSeries(const std::vector<double>& valid, const std::vector<double>& fraud) {
-        validSeries_ = valid;
-        fraudSeries_ = fraud;
+    void setSeries(const QStringList& labels,
+                   const QVector<double>& validSeries,
+                   const QVector<double>& suspiciousSeries) {
+        labels_ = labels;
+        valid_ = validSeries;
+        suspicious_ = suspiciousSeries;
+        update();
+    }
+
+    void setLegendLabels(const QString& validLabel, const QString& suspiciousLabel) {
+        validLabel_ = validLabel;
+        suspiciousLabel_ = suspiciousLabel;
         update();
     }
 
 protected:
-    void paintEvent(QPaintEvent* /*event*/) override {
+    void paintEvent(QPaintEvent*) override {
         QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing);
-        p.setRenderHint(QPainter::TextAntialiasing);
+        p.setRenderHint(QPainter::Antialiasing, true);
 
-        int leftMargin = 32;
-        int bottomMargin = 26;
-        int topMargin = 12;
-        int rightMargin = 16;
+        const int leftPad = 42;
+        const int rightPad = 16;
+        const int topPad = 24;
+        const int bottomPad = 28;
+        const QRectF area(leftPad, topPad, width() - leftPad - rightPad, height() - topPad - bottomPad);
+        if (area.width() < 20 || area.height() < 20 || valid_.size() < 2) return;
 
-        int plotW = width() - leftMargin - rightMargin;
-        int plotH = height() - topMargin - bottomMargin;
+        // Tính max giá trị
+        double maxVal = 10.0;
+        for (double v : valid_) maxVal = std::max(maxVal, v);
+        for (double v : suspicious_) maxVal = std::max(maxVal, v);
+        maxVal = std::ceil(maxVal / 100.0) * 100.0;
+        if (maxVal < 10.0) maxVal = 10.0;
 
-        double maxY = 250.0;
-        int yTicks = 5; // 0, 50, 100, 150, 200, 250
+        // Vẽ chú thích nhỏ góc trên phải
+        QFont legendFont("Segoe UI", 9, QFont::DemiBold);
+        p.setFont(legendFont);
+        const int legY = 12;
+        p.setBrush(QColor(NeonTheme::NEON_EMERALD));
+        p.setPen(Qt::NoPen);
+        p.drawEllipse(QPointF(area.right() - 185, legY - 3), 4, 4);
+        p.setPen(QColor(NeonTheme::TEXT_SECONDARY));
+        p.drawText(QRectF(area.right() - 176, 2, 80, 18), Qt::AlignVCenter | Qt::AlignLeft, validLabel_);
 
-        // 1. Vẽ các đường lưới ngang và nhãn trục Y
-        QFont font("Segoe UI", 9);
-        p.setFont(font);
+        p.setBrush(QColor(NeonTheme::NEON_CRIMSON));
+        p.setPen(Qt::NoPen);
+        p.drawEllipse(QPointF(area.right() - 92, legY - 3), 4, 4);
+        p.setPen(QColor(NeonTheme::TEXT_SECONDARY));
+        p.drawText(QRectF(area.right() - 83, 2, 85, 18), Qt::AlignVCenter | Qt::AlignLeft, suspiciousLabel_);
 
-        for (int i = 0; i <= yTicks; ++i) {
-            double val = (maxY / yTicks) * i;
-            int y = topMargin + plotH - static_cast<int>((val / maxY) * plotH);
+        // Lưới ngang nét đứt & trục Y
+        QFont axisFont("JetBrains Mono", 8);
+        p.setFont(axisFont);
+        const int gridLines = 4;
+        for (int i = 0; i <= gridLines; ++i) {
+            double ratio = static_cast<double>(i) / gridLines;
+            double y = area.bottom() - ratio * area.height();
+            p.setPen(QPen(QColor(NeonTheme::BORDER_MUTED), 1.0, Qt::DashLine));
+            p.drawLine(QPointF(area.left(), y), QPointF(area.right(), y));
 
-            p.setPen(QPen(QColor("#1E2D5A"), 1, Qt::DashLine));
-            p.drawLine(leftMargin, y, leftMargin + plotW, y);
-
-            p.setPen(QColor("#64748B"));
-            p.drawText(0, y - 6, leftMargin - 6, 14, Qt::AlignRight | Qt::AlignVCenter, QString::number(static_cast<int>(val)));
+            p.setPen(QColor(NeonTheme::TEXT_MUTED));
+            int val = static_cast<int>(std::round(ratio * maxVal));
+            p.drawText(QRectF(0, y - 8, leftPad - 8, 16), Qt::AlignRight | Qt::AlignVCenter, QString::number(val));
         }
 
-        // 2. Vẽ nhãn trục X
-        int nPoints = static_cast<int>(dates_.size());
-        for (int i = 0; i < nPoints; ++i) {
-            int x = leftMargin + static_cast<int>((static_cast<double>(i) / (nPoints - 1)) * plotW);
-            p.setPen(QColor("#64748B"));
-            p.drawText(x - 22, height() - bottomMargin + 4, 44, 18, Qt::AlignCenter, dates_[i]);
-        }
-
-        auto drawCurve = [&](const std::vector<double>& series, QColor color, bool fillGradient) {
-            if (series.size() < 2) return;
-            QPainterPath path;
-            QPainterPath fillPath;
-
-            for (size_t i = 0; i < series.size(); ++i) {
-                int x = leftMargin + static_cast<int>((static_cast<double>(i) / (series.size() - 1)) * plotW);
-                double norm = series[i] / maxY;
-                if (norm > 1.0) norm = 1.0;
-                int y = topMargin + plotH - static_cast<int>(norm * plotH);
-
-                if (i == 0) {
-                    path.moveTo(x, y);
-                    fillPath.moveTo(x, topMargin + plotH);
-                    fillPath.lineTo(x, y);
-                } else {
-                    path.lineTo(x, y);
-                    fillPath.lineTo(x, y);
-                }
+        // Nhãn trục X
+        const int n = valid_.size();
+        for (int i = 0; i < n; ++i) {
+            double x = area.left() + (area.width() * i) / (n - 1);
+            if (i < labels_.size()) {
+                p.setPen(QColor(NeonTheme::TEXT_MUTED));
+                p.drawText(QRectF(x - 24, area.bottom() + 6, 48, 18), Qt::AlignCenter, labels_[i]);
             }
-            int lastX = leftMargin + plotW;
-            fillPath.lineTo(lastX, topMargin + plotH);
+        }
+
+        auto drawSeries = [&](const QVector<double>& series, const QColor& color) {
+            if (series.size() < 2) return;
+            QVector<QPointF> pts;
+            pts.reserve(series.size());
+            for (int i = 0; i < series.size(); ++i) {
+                double x = area.left() + (area.width() * i) / (series.size() - 1);
+                double y = area.bottom() - (series[i] / maxVal) * area.height();
+                pts.push_back(QPointF(x, y));
+            }
+
+            QPainterPath path;
+            path.moveTo(pts.first());
+            for (int i = 1; i < pts.size(); ++i) {
+                const double midX = (pts[i - 1].x() + pts[i].x()) * 0.5;
+                path.cubicTo(QPointF(midX, pts[i - 1].y()), QPointF(midX, pts[i].y()), pts[i]);
+            }
+
+            QPainterPath fillPath = path;
+            fillPath.lineTo(pts.last().x(), area.bottom());
+            fillPath.lineTo(pts.first().x(), area.bottom());
             fillPath.closeSubpath();
 
-            if (fillGradient) {
-                QLinearGradient grad(0, topMargin, 0, topMargin + plotH);
-                QColor cStart = color;
-                cStart.setAlpha(60);
-                QColor cEnd = color;
-                cEnd.setAlpha(0);
-                grad.setColorAt(0.0, cStart);
-                grad.setColorAt(1.0, cEnd);
-                p.fillPath(fillPath, grad);
-            }
+            QLinearGradient grad(0, area.top(), 0, area.bottom());
+            QColor cTop = color;
+            cTop.setAlpha(46);
+            QColor cBot = color;
+            cBot.setAlpha(0);
+            grad.setColorAt(0.0, cTop);
+            grad.setColorAt(1.0, cBot);
+            p.fillPath(fillPath, grad);
 
-            // Vẽ đường chính
-            p.setPen(QPen(color, 2.4, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            QColor glow = color;
+            glow.setAlpha(48);
+            p.setPen(QPen(glow, 6.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
             p.drawPath(path);
 
-            // Vẽ các chấm tròn trên điểm dữ liệu
-            for (size_t i = 0; i < series.size(); ++i) {
-                int x = leftMargin + static_cast<int>((static_cast<double>(i) / (series.size() - 1)) * plotW);
-                double norm = series[i] / maxY;
-                int y = topMargin + plotH - static_cast<int>(norm * plotH);
+            p.setPen(QPen(color, 2.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p.drawPath(path);
 
-                p.setBrush(color);
-                p.setPen(QPen(QColor("#0B132B"), 1.8));
-                p.drawEllipse(QPoint(x, y), 3, 3);
+            // Chấm dữ liệu
+            for (const auto& pt : pts) {
+                p.setBrush(QColor(NeonTheme::BG_SURFACE));
+                p.setPen(QPen(color, 2.0));
+                p.drawEllipse(pt, 3.3, 3.3);
             }
         };
 
-        // Vẽ chuỗi Giao dịch hợp lệ (Xanh dương)
-        drawCurve(validSeries_, QColor("#0284C7"), true);
-
-        // Vẽ chuỗi Giao dịch đáng ngờ (Đỏ)
-        drawCurve(fraudSeries_, QColor("#EF4444"), true);
+        drawSeries(valid_, QColor(NeonTheme::NEON_EMERALD));
+        drawSeries(suspicious_, QColor(NeonTheme::NEON_CRIMSON));
     }
+
+private:
+    QStringList labels_;
+    QVector<double> valid_;
+    QVector<double> suspicious_;
+    QString validLabel_ = "Hợp lệ";
+    QString suspiciousLabel_ = "Đáng ngờ";
 };
 
-/**
- * @brief Widget vẽ biểu đồ tròn khuyết (Donut Chart) "Phân bố quyết định"
- */
+// ============================================================================
+// 3. DonutChartWidget — Biểu đồ tròn khuyết phân bố quyết định APPROVE/REVIEW/BLOCK
+// ============================================================================
 class DonutChartWidget : public QWidget {
-private:
-    int approved_{4612};
-    int review_{276};
-    int blocked_{112};
-
+    Q_OBJECT
 public:
     explicit DonutChartWidget(QWidget* parent = nullptr) : QWidget(parent) {
-        setMinimumSize(140, 140);
+        setMinimumSize(156, 156);
+        setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
     }
 
-    void setValues(int approved, int review, int blocked) {
-        approved_ = approved;
-        review_ = review;
-        blocked_ = blocked;
+    void setCounts(int approved, int review, int blocked) {
+        approved_ = std::max(0, approved);
+        review_   = std::max(0, review);
+        blocked_  = std::max(0, blocked);
+        update();
+    }
+
+    void setCenterSubLabel(const QString& label) {
+        centerSubLabel_ = label;
         update();
     }
 
 protected:
-    void paintEvent(QPaintEvent* /*event*/) override {
+    void paintEvent(QPaintEvent*) override {
         QPainter p(this);
-        p.setRenderHint(QPainter::Antialiasing);
-        p.setRenderHint(QPainter::TextAntialiasing);
+        p.setRenderHint(QPainter::Antialiasing, true);
 
-        int total = approved_ + review_ + blocked_;
-        if (total == 0) total = 1;
+        const int side = std::min(width(), height());
+        const double thickness = 16.0;
+        const double pad = thickness * 0.8 + 4.0;
+        const QRectF rect((width() - side) * 0.5 + pad,
+                          (height() - side) * 0.5 + pad,
+                          side - 2.0 * pad,
+                          side - 2.0 * pad);
 
-        int side = qMin(width(), height()) - 10;
-        int x = (width() - side) / 2;
-        int y = (height() - side) / 2;
-        QRectF outerRect(x, y, side, side);
+        // Vòng nền tĩnh
+        p.setPen(QPen(QColor(NeonTheme::BORDER_MUTED), thickness, Qt::SolidLine, Qt::FlatCap));
+        p.drawArc(rect, 0, 360 * 16);
 
-        double angleApprove = (static_cast<double>(approved_) / total) * 360.0 * 16.0;
-        double angleReview = (static_cast<double>(review_) / total) * 360.0 * 16.0;
-        double angleBlock = 360.0 * 16.0 - angleApprove - angleReview;
+        const int total = approved_ + review_ + blocked_;
+        if (total > 0) {
+            struct Seg { int val; QColor color; };
+            const QVector<Seg> segs = {
+                {approved_, QColor(NeonTheme::NEON_EMERALD)},
+                {review_,   QColor(NeonTheme::NEON_AMBER)},
+                {blocked_,  QColor(NeonTheme::NEON_CRIMSON)}
+            };
 
-        double startAngle = 90.0 * 16.0;
+            double startDeg = 90.0;
+            const double gapDeg = 2.5;
+            for (const auto& s : segs) {
+                if (s.val <= 0) continue;
+                double sweep = 360.0 * (static_cast<double>(s.val) / total);
+                double drawSweep = std::max(2.0, sweep - gapDeg);
 
-        p.setPen(Qt::NoPen);
+                // Glow nhẹ
+                QColor glow = s.color;
+                glow.setAlpha(42);
+                p.setPen(QPen(glow, thickness + 5.0, Qt::SolidLine, Qt::FlatCap));
+                p.drawArc(rect, static_cast<int>(startDeg * 16), static_cast<int>(-drawSweep * 16));
 
-        // Cung APPROVE (Xanh lá)
-        p.setBrush(QColor("#10B981"));
-        p.drawPie(outerRect, static_cast<int>(startAngle), static_cast<int>(-angleApprove));
+                // Cung chính
+                p.setPen(QPen(s.color, thickness, Qt::SolidLine, Qt::FlatCap));
+                p.drawArc(rect, static_cast<int>(startDeg * 16), static_cast<int>(-drawSweep * 16));
 
-        // Cung REVIEW (Vàng cam)
-        p.setBrush(QColor("#F59E0B"));
-        p.drawPie(outerRect, static_cast<int>(startAngle - angleApprove), static_cast<int>(-angleReview));
+                startDeg -= sweep;
+            }
+        }
 
-        // Cung BLOCK (Đỏ)
-        p.setBrush(QColor("#EF4444"));
-        p.drawPie(outerRect, static_cast<int>(startAngle - angleApprove - angleReview), static_cast<int>(-angleBlock));
+        // Nhãn tổng số chính giữa
+        p.setPen(QColor(NeonTheme::TEXT_PRIMARY));
+        p.setFont(QFont("JetBrains Mono", 15, QFont::Bold));
+        p.drawText(rect.adjusted(0, -10, 0, 0), Qt::AlignCenter, QString::number(total));
 
-        // Vẽ lỗ rỗng ở giữa (Inner Circle tạo hình Donut)
-        double innerRatio = 0.68;
-        int innerSide = static_cast<int>(side * innerRatio);
-        int inX = (width() - innerSide) / 2;
-        int inY = (height() - innerSide) / 2;
-        QRectF innerRect(inX, inY, innerSide, innerSide);
+        p.setPen(QColor(NeonTheme::TEXT_SECONDARY));
+        p.setFont(QFont("Segoe UI", 8, QFont::DemiBold));
+        p.drawText(rect.adjusted(0, 26, 0, 0), Qt::AlignCenter, centerSubLabel_);
+    }
 
-        p.setBrush(QColor("#111C38")); // Khớp với màu nền thẻ
-        p.drawEllipse(innerRect);
+private:
+    int approved_ = 4612;
+    int review_ = 276;
+    int blocked_ = 112;
+    QString centerSubLabel_ = "TOTAL";
+};
 
-        // Chữ ở tâm vòng tròn
-        QFont fontVal("Segoe UI", 14, QFont::Bold);
-        p.setFont(fontVal);
-        p.setPen(QColor("#FFFFFF"));
-        QRectF textValRect(inX, inY + innerSide * 0.20, innerSide, 26);
-        p.drawText(textValRect, Qt::AlignCenter, QString::number(total));
+// ============================================================================
+// 4. NeonToggleSwitch — Công tắc bật/tắt 4 luật gian lận ở Right Panel
+// ============================================================================
+class NeonToggleSwitch : public QAbstractButton {
+    Q_OBJECT
+public:
+    explicit NeonToggleSwitch(bool checked = true, QWidget* parent = nullptr)
+        : QAbstractButton(parent) {
+        setCheckable(true);
+        setChecked(checked);
+        setFixedSize(42, 22);
+        setCursor(Qt::PointingHandCursor);
+    }
 
-        QFont fontSub("Segoe UI", 9, QFont::DemiBold);
-        p.setFont(fontSub);
-        p.setPen(QColor("#94A3B8"));
-        QRectF textSubRect(inX, inY + innerSide * 0.48, innerSide, 18);
-        p.drawText(textSubRect, Qt::AlignCenter, I18n::instance().t(QString::fromUtf8("Tổng giao dịch"), "Total Txns"));
-        QFont fontDemo("Segoe UI", 8);
-        p.setFont(fontDemo);
-        QRectF textDemoRect(inX, inY + innerSide * 0.67, innerSide, 14);
-        p.drawText(textDemoRect, Qt::AlignCenter, "(demo)");
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+
+        const QRectF track(1.5, 1.5, width() - 3.0, height() - 3.0);
+        const double radius = track.height() * 0.5;
+
+        if (isChecked()) {
+            p.setBrush(QColor(0, 229, 255, 45));
+            p.setPen(QPen(QColor(NeonTheme::NEON_CYAN), 1.4));
+        } else {
+            p.setBrush(QColor(NeonTheme::BG_INPUT));
+            p.setPen(QPen(QColor(NeonTheme::BORDER_SUBTLE), 1.4));
+        }
+        p.drawRoundedRect(track, radius, radius);
+
+        const double knobD = height() - 8.0;
+        const double knobX = isChecked() ? (width() - knobD - 4.0) : 4.0;
+        const QRectF knob(knobX, 4.0, knobD, knobD);
+
+        if (isChecked()) {
+            p.setBrush(QColor(NeonTheme::NEON_CYAN));
+            p.setPen(Qt::NoPen);
+        } else {
+            p.setBrush(QColor(NeonTheme::TEXT_MUTED));
+            p.setPen(Qt::NoPen);
+        }
+        p.drawEllipse(knob);
     }
 };
+
+#endif // EPFD_UI_CUSTOMWIDGETS_H

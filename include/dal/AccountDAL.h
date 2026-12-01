@@ -38,5 +38,3 @@ public:
     int count() const;
     void clear();
 };
-
-using AccountRepository = AccountDAL;

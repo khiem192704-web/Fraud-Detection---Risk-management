@@ -1,311 +1,218 @@
 #include "ui/LoginDialog.h"
-#include <QVBoxLayout>
-#include <QHBoxLayout>
-#include <QGridLayout>
-#include <QMessageBox>
-#include <QApplication>
-#include "ui/I18n.h"
+#include "ui/NeonTheme.h"
 
-LoginDialog::LoginDialog(AuthService* authService, QWidget *parent)
+#include <QFrame>
+#include <QHBoxLayout>
+#include <QPainter>
+#include <QPainterPath>
+#include <QPixmap>
+#include <QVBoxLayout>
+
+LoginDialog::LoginDialog(GuiAuthAdapter* authService, QWidget* parent)
     : QDialog(parent), authService_(authService) {
+    setObjectName("LoginDialog");
     setFixedSize(500, 530);
+    setWindowTitle("PBL2 — EPFD-RAS Security Gateway");
     setWindowFlags(windowFlags() & ~Qt::WindowContextHelpButtonHint);
 
     setupUi();
-    applyStyles();
     retranslateUi();
 
-    // Kết nối Enter phím tắt
-    connect(txtPassword_, &QLineEdit::returnPressed, this, &LoginDialog::handleLogin);
-    connect(txtUsername_, &QLineEdit::returnPressed, this, &LoginDialog::handleLogin);
+    connect(&I18n::instance(), &I18n::languageChanged, this, &LoginDialog::retranslateUi);
 }
 
 void LoginDialog::setupUi() {
-    auto *mainLayout = new QVBoxLayout(this);
-    mainLayout->setContentsMargins(28, 20, 28, 20);
-    mainLayout->setSpacing(14);
+    auto* root = new QVBoxLayout(this);
+    root->setContentsMargins(28, 20, 28, 24);
+    root->setSpacing(14);
 
-    // Hàng nút chuyển đổi ngôn ngữ ở góc trên
-    auto *topBarLayout = new QHBoxLayout();
-    topBarLayout->setContentsMargins(0, 0, 0, 0);
-    topBarLayout->addStretch();
+    // Thanh ngôn ngữ trên cùng
+    auto* topBar = new QHBoxLayout();
+    topBar->addStretch();
+    btnLangLogin_ = new QPushButton("VI / EN", this);
+    btnLangLogin_->setObjectName("btnLangLogin");
+    btnLangLogin_->setCursor(Qt::PointingHandCursor);
+    btnLangLogin_->setFixedHeight(30);
+    connect(btnLangLogin_, &QPushButton::clicked, this, &LoginDialog::handleLanguageToggle);
+    topBar->addWidget(btnLangLogin_);
+    root->addLayout(topBar);
 
-    btnLang_ = new QPushButton(this);
-    btnLang_->setObjectName("btnLang");
-    btnLang_->setCursor(Qt::PointingHandCursor);
-    connect(btnLang_, &QPushButton::clicked, this, &LoginDialog::handleToggleLanguage);
-    topBarLayout->addWidget(btnLang_);
-    mainLayout->addLayout(topBarLayout);
+    // Khối Logo & Tiêu đề
+    auto* brandRow = new QHBoxLayout();
+    brandRow->setSpacing(14);
 
-    // 1. BANNER HEADER
-    auto *headerWidget = new QWidget();
-    headerWidget->setObjectName("loginHeader");
-    auto *headerLayout = new QVBoxLayout(headerWidget);
-    headerLayout->setContentsMargins(0, 0, 0, 4);
-    headerLayout->setSpacing(4);
+    auto* lblShield = new QLabel(this);
+    lblShield->setObjectName("lblLoginShield");
+    lblShield->setAlignment(Qt::AlignCenter);
+    lblShield->setFixedSize(52, 52);
+    {
+        const qreal dpr = 2.0;
+        QPixmap shieldPix(static_cast<int>(28 * dpr), static_cast<int>(28 * dpr));
+        shieldPix.setDevicePixelRatio(dpr);
+        shieldPix.fill(Qt::transparent);
 
-    auto *lblIcon = new QLabel("🛡️ PBL2 SECURITY GATEWAY");
-    lblIcon->setObjectName("headerIcon");
-    lblIcon->setAlignment(Qt::AlignCenter);
+        QPainter p(&shieldPix);
+        p.setRenderHint(QPainter::Antialiasing, true);
+        QPen pen(QColor(NeonTheme::NEON_CYAN), 2.2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+        p.setPen(pen);
+        p.setBrush(Qt::NoBrush);
 
-    lblSub_ = new QLabel();
-    lblSub_->setObjectName("headerSub");
-    lblSub_->setAlignment(Qt::AlignCenter);
+        // Shield outline
+        QPainterPath shieldPath;
+        shieldPath.moveTo(14.0, 3.0);
+        shieldPath.lineTo(22.5, 6.5);
+        shieldPath.lineTo(22.5, 13.5);
+        shieldPath.cubicTo(22.5, 19.0, 18.8, 22.8, 14.0, 25.0);
+        shieldPath.cubicTo(9.2, 22.8, 5.5, 19.0, 5.5, 13.5);
+        shieldPath.lineTo(5.5, 6.5);
+        shieldPath.closeSubpath();
+        p.drawPath(shieldPath);
 
-    headerLayout->addWidget(lblIcon);
-    headerLayout->addWidget(lblSub_);
-    mainLayout->addWidget(headerWidget);
+        // Checkmark inside shield
+        QPainterPath checkPath;
+        checkPath.moveTo(10.2, 14.2);
+        checkPath.lineTo(13.0, 17.0);
+        checkPath.lineTo(18.2, 11.4);
+        p.drawPath(checkPath);
 
-    // THẺ MÔ TẢ MỤC ĐÍCH HỆ THỐNG
-    auto *introCard = new QWidget();
-    introCard->setObjectName("loginIntroCard");
-    auto *introLay = new QVBoxLayout(introCard);
-    introLay->setContentsMargins(14, 10, 14, 10);
-    introLay->setSpacing(4);
+        lblShield->setPixmap(shieldPix);
+    }
+    NeonTheme::applyNeonGlow(lblShield, QColor(NeonTheme::NEON_CYAN), 18.0, 150);
 
-    lblIntroTitle_ = new QLabel();
-    lblIntroTitle_->setObjectName("introTitle");
-    lblIntroDesc_ = new QLabel();
-    lblIntroDesc_->setObjectName("introDesc");
-    lblIntroDesc_->setWordWrap(true);
+    auto* brandCol = new QVBoxLayout();
+    brandCol->setSpacing(3);
+    lblTitle_ = new QLabel(this);
+    lblTitle_->setObjectName("lblLoginTitle");
+    NeonTheme::applyNeonGlow(lblTitle_, QColor(NeonTheme::NEON_CYAN), 14.0, 110);
 
-    introLay->addWidget(lblIntroTitle_);
-    introLay->addWidget(lblIntroDesc_);
-    mainLayout->addWidget(introCard);
+    lblSubtitle_ = new QLabel(this);
+    lblSubtitle_->setProperty("role", "subtitle");
+    lblSubtitle_->setWordWrap(true);
 
-    // 2. FORM INPUTS
-    auto *formLayout = new QVBoxLayout();
-    formLayout->setSpacing(10);
+    brandCol->addWidget(lblTitle_);
+    brandCol->addWidget(lblSubtitle_);
 
-    lblUser_ = new QLabel();
-    lblUser_->setObjectName("formLabel");
-    txtUsername_ = new QLineEdit();
+    brandRow->addWidget(lblShield);
+    brandRow->addLayout(brandCol, 1);
+    root->addLayout(brandRow);
 
-    lblPass_ = new QLabel();
-    lblPass_->setObjectName("formLabel");
-    txtPassword_ = new QLineEdit();
+    // Thẻ giới thiệu vai trò hệ thống
+    auto* roleCard = new QFrame(this);
+    roleCard->setObjectName("loginRoleCard");
+    auto* roleLayout = new QVBoxLayout(roleCard);
+    roleLayout->setContentsMargins(14, 12, 14, 12);
+    roleLayout->setSpacing(4);
+
+    lblRoleTitle_ = new QLabel(roleCard);
+    lblRoleTitle_->setProperty("role", "sectionTitle");
+    lblRoleDesc_ = new QLabel(roleCard);
+    lblRoleDesc_->setProperty("role", "subtitle");
+    lblRoleDesc_->setWordWrap(true);
+
+    roleLayout->addWidget(lblRoleTitle_);
+    roleLayout->addWidget(lblRoleDesc_);
+    root->addWidget(roleCard);
+
+    // Thẻ Form xác thực
+    auto* formCard = new QFrame(this);
+    formCard->setObjectName("loginFormCard");
+    auto* formLayout = new QVBoxLayout(formCard);
+    formLayout->setContentsMargins(18, 16, 18, 16);
+    formLayout->setSpacing(8);
+
+    lblUsername_ = new QLabel(formCard);
+    lblUsername_->setProperty("role", "cardTitle");
+    txtUsername_ = new QLineEdit(formCard);
+    txtUsername_->setObjectName("txtUsername");
+    txtUsername_->setPlaceholderText("Username...");
+    txtUsername_->setFixedHeight(38);
+
+    lblPassword_ = new QLabel(formCard);
+    lblPassword_->setProperty("role", "cardTitle");
+    txtPassword_ = new QLineEdit(formCard);
+    txtPassword_->setObjectName("txtPassword");
     txtPassword_->setEchoMode(QLineEdit::Password);
+    txtPassword_->setPlaceholderText("Password...");
+    txtPassword_->setFixedHeight(38);
 
-    lblError_ = new QLabel();
-    lblError_->setObjectName("errorLabel");
-    lblError_->setAlignment(Qt::AlignCenter);
-    lblError_->hide();
+    lblError_ = new QLabel(formCard);
+    lblError_->setObjectName("lblError_");
+    lblError_->setWordWrap(true);
+    lblError_->setVisible(false);
 
-    formLayout->addWidget(lblUser_);
+    formLayout->addWidget(lblUsername_);
     formLayout->addWidget(txtUsername_);
-    formLayout->addWidget(lblPass_);
+    formLayout->addSpacing(4);
+    formLayout->addWidget(lblPassword_);
     formLayout->addWidget(txtPassword_);
+    formLayout->addSpacing(4);
     formLayout->addWidget(lblError_);
+    root->addWidget(formCard);
 
-    mainLayout->addLayout(formLayout);
+    root->addStretch();
 
-    // 3. ACTION BUTTONS
-    auto *btnLayout = new QVBoxLayout();
-    btnLayout->setSpacing(8);
+    // Hàng nút Thoát & Đăng nhập
+    auto* btnRow = new QHBoxLayout();
+    btnRow->setSpacing(12);
 
-    btnLogin_ = new QPushButton();
+    btnExit_ = new QPushButton(this);
+    btnExit_->setObjectName("btnExit");
+    btnExit_->setProperty("variant", "danger");
+    btnExit_->setFixedHeight(40);
+    btnExit_->setCursor(Qt::PointingHandCursor);
+    connect(btnExit_, &QPushButton::clicked, this, &QDialog::reject);
+
+    btnLogin_ = new QPushButton(this);
     btnLogin_->setObjectName("btnLogin");
+    btnLogin_->setProperty("variant", "primary");
+    btnLogin_->setFixedHeight(40);
+    btnLogin_->setDefault(true);
     btnLogin_->setCursor(Qt::PointingHandCursor);
-    connect(btnLogin_, &QPushButton::clicked, this, &LoginDialog::handleLogin);
+    NeonTheme::applyNeonGlow(btnLogin_, QColor(NeonTheme::NEON_CYAN), 16.0, 130);
+    connect(btnLogin_, &QPushButton::clicked, this, &LoginDialog::handleLoginClicked);
+    connect(txtPassword_, &QLineEdit::returnPressed, this, &LoginDialog::handleLoginClicked);
+    connect(txtUsername_, &QLineEdit::returnPressed, this, &LoginDialog::handleLoginClicked);
 
-    auto *subBtnLayout = new QHBoxLayout();
-    subBtnLayout->setSpacing(10);
-
-    btnCancel_ = new QPushButton();
-    btnCancel_->setObjectName("btnCancel");
-    btnCancel_->setCursor(Qt::PointingHandCursor);
-    connect(btnCancel_, &QPushButton::clicked, this, &QDialog::reject);
-
-    subBtnLayout->addWidget(btnCancel_);
-
-    btnLayout->addWidget(btnLogin_);
-    btnLayout->addLayout(subBtnLayout);
-
-    mainLayout->addLayout(btnLayout);
-}
-
-void LoginDialog::applyStyles() {
-    setStyleSheet(R"(
-        * {
-            font-family: "Segoe UI", "Segoe UI Variable Text", "Inter", -apple-system, BlinkMacSystemFont, "Roboto", sans-serif;
-        }
-        QDialog {
-            background-color: #0F172A;
-        }
-        #btnLang {
-            background-color: #1E293B;
-            color: #38BDF8;
-            font-size: 12px;
-            font-weight: 600;
-            padding: 5px 12px;
-            border-radius: 12px;
-            border: 1px solid #334155;
-        }
-        #btnLang:hover {
-            background-color: #334155;
-            color: #7DD3FC;
-        }
-        #loginIntroCard {
-            background-color: #131F3F;
-            border: 1px solid #1E2D5A;
-            border-radius: 8px;
-        }
-        #introTitle {
-            color: #38BDF8;
-            font-size: 12px;
-            font-weight: bold;
-        }
-        #introDesc {
-            color: #94A3B8;
-            font-size: 12px;
-            line-height: 1.45;
-        }
-        #headerIcon {
-            color: #38BDF8;
-            font-size: 20px;
-            font-weight: 800;
-            letter-spacing: 0.5px;
-        }
-        #headerSub {
-            color: #94A3B8;
-            font-size: 13px;
-        }
-        #formLabel {
-            color: #E2E8F0;
-            font-size: 13px;
-            font-weight: 600;
-        }
-        QLineEdit {
-            background-color: #1E293B;
-            border: 1.5px solid #334155;
-            border-radius: 6px;
-            padding: 8px 12px;
-            color: #F8FAFC;
-            font-size: 13px;
-        }
-        QLineEdit:focus {
-            border: 1.5px solid #0284C7;
-            background-color: #1E293B;
-        }
-        #errorLabel {
-            color: #EF4444;
-            font-size: 12px;
-            font-weight: bold;
-            padding: 4px;
-        }
-        #btnLogin {
-            background-color: #0284C7;
-            color: #FFFFFF;
-            font-size: 14px;
-            font-weight: bold;
-            padding: 10px;
-            border-radius: 6px;
-            border: none;
-        }
-        #btnLogin:hover {
-            background-color: #0369A1;
-        }
-        #btnCancel {
-            background-color: #334155;
-            color: #CBD5E1;
-            font-size: 12px;
-            padding: 8px;
-            border-radius: 6px;
-            border: 1px solid #475569;
-        }
-        #btnCancel:hover {
-            background-color: #475569;
-            color: #F8FAFC;
-        }
-    )");
+    btnRow->addWidget(btnExit_, 1);
+    btnRow->addWidget(btnLogin_, 2);
+    root->addLayout(btnRow);
 }
 
 void LoginDialog::retranslateUi() {
-    auto& i18n = I18n::instance();
-
-    setWindowTitle(i18n.t(
-        QString::fromUtf8("PBL2: Đăng Nhập Quản Trị"),
-        "PBL2: Administrator Sign In"
-    ));
-
-    lblSub_->setText(i18n.t(
-        QString::fromUtf8("Cổng Đăng Nhập Quản Trị Viên"),
-        "Administrator Portal Gateway"
-    ));
-
-    lblIntroTitle_->setText(i18n.t(
-        QString::fromUtf8("🎯 Vai trò của Hệ thống:"),
-        "🎯 System Role & Mission:"
-    ));
-
-    lblIntroDesc_->setText(i18n.t(
-        QString::fromUtf8("Giám sát và đánh giá rủi ro giao dịch thanh toán điện tử thời gian thực. Tự động phát hiện quẹt thẻ dồn dập trong 60 giây, tra cứu danh sách đen và dùng Học máy dự báo gian lận."),
-        "Real-time electronic payment fraud detection and risk scoring. Detects 60s velocity bursts, looks up blacklists, and utilizes machine learning to prevent unauthorized card transactions."
-    ));
-
-    lblUser_->setText(i18n.t(
-        QString::fromUtf8("Tài khoản Quản trị:"),
-        "Admin Username:"
-    ));
-
-    txtUsername_->setPlaceholderText(i18n.t(
-        QString::fromUtf8("Nhập username..."),
-        "Enter username..."
-    ));
-
-    lblPass_->setText(i18n.t(
-        QString::fromUtf8("Mật khẩu:"),
-        "Password:"
-    ));
-
-    txtPassword_->setPlaceholderText(i18n.t(
-        QString::fromUtf8("Nhập mật khẩu..."),
-        "Enter password..."
-    ));
-
-    btnLogin_->setText(i18n.t(
-        QString::fromUtf8("ĐĂNG NHẬP HỆ THỐNG"),
-        "SIGN IN TO SYSTEM"
-    ));
-
-    btnCancel_->setText(i18n.t(
-        QString::fromUtf8("Thoát"),
-        "Exit"
-    ));
-
-    btnLang_->setText(i18n.t(
-        QString::fromUtf8("🌐 Ngôn ngữ: Tiếng Việt"),
-        "🌐 Language: English"
-    ));
+    btnLangLogin_->setText(I18n::instance().language() == Language::VIETNAMESE ? "🌐 VI / EN" : "🌐 EN / VI");
+    lblTitle_->setText(TR("login_title"));
+    lblSubtitle_->setText(TR("login_sub"));
+    lblRoleTitle_->setText(TR("login_role_title"));
+    lblRoleDesc_->setText(TR("login_role_desc"));
+    lblUsername_->setText(TR("lbl_username"));
+    lblPassword_->setText(TR("lbl_password"));
+    txtUsername_->setPlaceholderText(TR("ph_username"));
+    txtPassword_->setPlaceholderText(TR("ph_password"));
+    btnExit_->setText(TR("btn_exit"));
+    btnLogin_->setText(TR("btn_login"));
 }
 
-void LoginDialog::handleToggleLanguage() {
-    I18n::instance().toggle();
-    retranslateUi();
+void LoginDialog::handleLanguageToggle() {
+    I18n::instance().toggleLanguage();
 }
 
-void LoginDialog::handleLogin() {
-    std::string user = txtUsername_->text().trimmed().toStdString();
-    std::string pass = txtPassword_->text().trimmed().toStdString();
+void LoginDialog::handleLoginClicked() {
+    const QString user = txtUsername_->text().trimmed();
+    const QString pass = txtPassword_->text();
 
-    auto& i18n = I18n::instance();
-    if (user.empty() || pass.empty()) {
-        lblError_->setText(i18n.t(
-            QString::fromUtf8("Vui lòng nhập đầy đủ tên đăng nhập và mật khẩu!"),
-            "Please enter both username and password!"
-        ));
-        lblError_->show();
+    if (user.isEmpty() || pass.isEmpty()) {
+        lblError_->setText(TR("err_login_empty"));
+        lblError_->setVisible(true);
         return;
     }
 
     if (authService_ && authService_->login(user, pass)) {
-        lblError_->hide();
-        accept(); // Đăng nhập thành công -> chuyển sang MainWindow
+        lblError_->setVisible(false);
+        accept();
     } else {
-        lblError_->setText(i18n.t(
-            QString::fromUtf8("Sai tài khoản hoặc mật khẩu! Vui lòng thử lại."),
-            "Invalid username or password! Please try again."
-        ));
-        lblError_->show();
+        lblError_->setText(TR("err_login_invalid"));
+        lblError_->setVisible(true);
+        txtPassword_->selectAll();
+        txtPassword_->setFocus();
     }
 }

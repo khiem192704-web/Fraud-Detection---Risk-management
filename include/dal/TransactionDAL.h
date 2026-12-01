@@ -32,5 +32,3 @@ public:
     int count() const { return static_cast<int>(transactions.size()); }
     void clear() { transactions.clear(); }
 };
-
-using TransactionRepository = TransactionDAL;

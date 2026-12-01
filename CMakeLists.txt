@@ -44,8 +44,14 @@ if (Qt6_FOUND)
         include/ui/MainWindow.h
         sources/ui/LoginDialog.cpp
         include/ui/LoginDialog.h
+        include/ui/CustomWidgets.h
+        include/ui/I18n.h
+        include/ui/NeonTheme.h
+        include/ui/BackendBridge.h
+        resources/resources.qrc
     )
-    set_target_properties(epfd_gui PROPERTIES AUTOMOC ON)
+    set_target_properties(epfd_gui PROPERTIES AUTOMOC ON AUTORCC ON)
     target_include_directories(epfd_gui PRIVATE include)
+    target_compile_definitions(epfd_gui PRIVATE EPFD_STANDALONE_GUI=1)
     target_link_libraries(epfd_gui PRIVATE epfd_core Qt6::Widgets Qt6::Core Qt6::Gui)
 endif()

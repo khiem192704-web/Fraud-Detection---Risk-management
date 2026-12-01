@@ -1,39 +1,42 @@
-#pragma once
+#ifndef EPFD_UI_LOGINDIALOG_H
+#define EPFD_UI_LOGINDIALOG_H
+
+#include "ui/BackendBridge.h"
+#include "ui/I18n.h"
 
 #include <QDialog>
+#include <QLabel>
 #include <QLineEdit>
 #include <QPushButton>
-#include <QLabel>
-#include "bll/AuthService.h"
-#include "ui/I18n.h"
 
 class LoginDialog : public QDialog {
     Q_OBJECT
-
 public:
-    explicit LoginDialog(AuthService* authService, QWidget *parent = nullptr);
+    explicit LoginDialog(GuiAuthAdapter* authService, QWidget* parent = nullptr);
     ~LoginDialog() override = default;
 
 private slots:
-    void handleLogin();
-    void handleToggleLanguage();
+    void handleLoginClicked();
+    void handleLanguageToggle();
+    void retranslateUi();
 
 private:
     void setupUi();
-    void applyStyles();
-    void retranslateUi();
 
-    AuthService* authService_{nullptr};
+    GuiAuthAdapter* authService_ = nullptr;
 
-    QLabel* lblSub_{nullptr};
-    QLabel* lblIntroTitle_{nullptr};
-    QLabel* lblIntroDesc_{nullptr};
-    QLabel* lblUser_{nullptr};
-    QLineEdit* txtUsername_{nullptr};
-    QLabel* lblPass_{nullptr};
-    QLineEdit* txtPassword_{nullptr};
-    QLabel* lblError_{nullptr};
-    QPushButton* btnLogin_{nullptr};
-    QPushButton* btnCancel_{nullptr};
-    QPushButton* btnLang_{nullptr};
+    QPushButton* btnLangLogin_ = nullptr;
+    QLabel* lblTitle_          = nullptr;
+    QLabel* lblSubtitle_       = nullptr;
+    QLabel* lblRoleTitle_      = nullptr;
+    QLabel* lblRoleDesc_       = nullptr;
+    QLabel* lblUsername_       = nullptr;
+    QLabel* lblPassword_       = nullptr;
+    QLineEdit* txtUsername_    = nullptr;
+    QLineEdit* txtPassword_    = nullptr;
+    QLabel* lblError_          = nullptr;
+    QPushButton* btnExit_      = nullptr;
+    QPushButton* btnLogin_     = nullptr;
 };
+
+#endif // EPFD_UI_LOGINDIALOG_H

@@ -1,2705 +1,1745 @@
 #include "ui/MainWindow.h"
-#include "core/models/PaymentMethod.h"
-#include "engine/rules/BlacklistRule.h"
-#include <fstream>
-#include <sstream>
-#include <QHBoxLayout>
-#include <QVBoxLayout>
+#include "ui/NeonTheme.h"
+
+#include <QAbstractItemView>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFormLayout>
 #include <QGridLayout>
+#include <QHBoxLayout>
 #include <QHeaderView>
-#include <QMessageBox>
-#include <QFont>
-#include <QDateTime>
 #include <QInputDialog>
 #include <QMenu>
+#include <QMessageBox>
+#include <QScrollArea>
+#include <QShortcut>
+#include <QSplitter>
+#include <QVBoxLayout>
+#include <algorithm>
 
-MainWindow::MainWindow(AuthService* authService, QWidget *parent)
-    : QMainWindow(parent),
-      authService_(authService),
-      mVinMart_("M_VINMART", "VinMart Supermarket", "5411", 5.0),
-      mShopee_("M_SHOPEE", "Shopee Mall Official", "5311", 5.0),
-      mCasino_("M_CASINO", "Royal Casino Macau", "7995", 85.0),
-      mCrypto_("M_CRYPTO", "Binance P2P Crypto", "6051", 75.0),
-      mDarknet_("M_DARKNET", "Darknet Scam Shop", "5967", 95.0, true) {
+namespace {
 
-    setWindowTitle(I18n::instance().t(
-        QString::fromUtf8("PBL2: Hệ thống Phát hiện Gian lận Thanh toán & Quản trị Rủi ro"),
-        "PBL2: Electronic Payment Fraud Detection & Risk Management System"
-    ));
+void configureNeonTable(QTableWidget* table, const QStringList& headers) {
+    table->setColumnCount(headers.size());
+    table->setHorizontalHeaderLabels(headers);
+    table->setAlternatingRowColors(true);
+    table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table->setSelectionMode(QAbstractItemView::SingleSelection);
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table->verticalHeader()->setVisible(false);
+    table->verticalHeader()->setDefaultSectionSize(36);
+    table->horizontalHeader()->setHighlightSections(false);
+    table->horizontalHeader()->setStretchLastSection(true);
+    table->setShowGrid(true);
+}
+
+QTableWidgetItem* makeItem(const QString& text,
+                           Qt::Alignment align = Qt::AlignVCenter | Qt::AlignLeft,
+                           const QColor& fg = QColor(),
+                           bool mono = false,
+                           bool bold = false) {
+    auto* item = new QTableWidgetItem(text);
+    item->setTextAlignment(align);
+    if (fg.isValid()) {
+        item->setForeground(fg);
+    }
+    if (mono || bold) {
+        QFont f(mono ? "JetBrains Mono" : "Segoe UI", mono ? 9 : 10, bold ? QFont::Bold : QFont::Normal);
+        item->setFont(f);
+    }
+    return item;
+}
+
+void clearLayout(QLayout* layout) {
+    if (!layout) return;
+    while (QLayoutItem* item = layout->takeAt(0)) {
+        if (QWidget* w = item->widget()) {
+            w->deleteLater();
+        }
+        delete item;
+    }
+}
+
+} // namespace
+
+MainWindow::MainWindow(GuiAuthAdapter* authService, QWidget* parent)
+    : QMainWindow(parent), authService_(authService) {
+    setWindowTitle("PBL2 — EPFD-RAS (Neon Cyber-Fintech SOC)");
     resize(1440, 900);
     setMinimumSize(1280, 800);
 
-    // 1. Nạp dữ liệu cốt lõi
-    initSampleData();
-
-    // 2. Khởi tạo giao diện đồ họa
     setupUi();
-    applyThemeStyles();
-}
+    retranslateUi();
 
-void MainWindow::initSampleData() {
-    // 1. Nạp danh sách Khách hàng từ Tầng Storage (data/customers.txt)
-    bool custLoaded = customerRepo_.loadFromDisk("data/customers.txt");
-    if (!custLoaded || customerRepo_.count() == 0) {
-        Location locAlice("Vietnam", "Da Nang", 16.0544, 108.2022);
-        Customer cAlice("CUST_ALICE", "Alice Nguyen", "alice@email.com", "0905123456", locAlice, CustomerRiskTier::TRUSTED, true);
-        cAlice.addTrustedDevice("DEV_ALICE");
-        cAlice.addLinkedAccount("ACC_ALICE");
+    refreshDashboardWidgets();
+    refreshRecentTable();
+    refreshPriorityAlerts();
+    refreshCustomersTable();
+    refreshReviewQueueTable();
+    refreshBlacklistTables();
 
-        Location locBob("Vietnam", "Ha Noi", 21.0285, 105.8542);
-        Customer cBob("CUST_BOB", "Bob Tran", "bob@email.com", "0912345678", locBob, CustomerRiskTier::NEW, false);
-        cBob.addTrustedDevice("DEV_BOB");
-        cBob.addLinkedAccount("ACC_BOB");
+    connect(&I18n::instance(), &I18n::languageChanged, this, &MainWindow::retranslateUi);
 
-        Location locCharlie("Vietnam", "Ho Chi Minh", 10.8231, 106.6297);
-        Customer cCharlie("CUST_CHARLIE", "Charlie Le", "charlie@email.com", "0988776655", locCharlie, CustomerRiskTier::SUSPICIOUS, false);
-        cCharlie.addTrustedDevice("DEV_CHARLIE");
-        cCharlie.addLinkedAccount("ACC_CHARLIE");
-
-        customerRepo_.add(cAlice);
-        customerRepo_.add(cBob);
-        customerRepo_.add(cCharlie);
-        customerRepo_.syncToDisk("data/customers.txt");
-    }
-
-    // 2. Nạp danh sách Tài khoản từ Tầng Storage (data/accounts.txt)
-    bool accLoaded = accountRepo_.loadFromDisk("data/accounts.txt");
-    if (!accLoaded || accountRepo_.count() == 0) {
-        Account aAlice("ACC_001", "CUST_ALICE", 10000.0, "USD");
-        Account aBob("ACC_002", "CUST_BOB", 15000.0, "USD");
-        Account aCharlie("ACC_003", "CUST_CHARLIE", 50000.0, "USD");
-
-        accountRepo_.add(aAlice);
-        accountRepo_.add(aBob);
-        accountRepo_.add(aCharlie);
-        accountRepo_.syncToDisk("data/accounts.txt");
-    }
-
-    ensureDemoEntities();
-
-    // 3. Nạp lịch sử giao dịch từ TransactionRepository (data/transactions.csv)
-    transactionRepo_.loadFromDisk("data/transactions.csv");
-}
-
-void MainWindow::ensureDemoEntities() {
-    // 1. Đảm bảo thực thể Customer tồn tại và được nạp
-    if (!alice_) alice_ = customerRepo_.findById("CUST_ALICE");
-    if (!alice_) {
-        Location locAlice("Vietnam", "Da Nang", 16.0544, 108.2022);
-        Customer cAlice("CUST_ALICE", "Alice Nguyen", "alice@gmail.com", "0905123456", locAlice, CustomerRiskTier::TRUSTED, true);
-        cAlice.addTrustedDevice("DEV_ALICE");
-        cAlice.addLinkedAccount("ACC_001");
-        customerRepo_.add(cAlice);
-        customerRepo_.syncToDisk("data/customers.txt");
-        alice_ = customerRepo_.findById("CUST_ALICE");
-    }
-
-    if (!bob_) bob_ = customerRepo_.findById("CUST_BOB");
-    if (!bob_) {
-        Location locBob("Vietnam", "Ha Noi", 21.0285, 105.8542);
-        Customer cBob("CUST_BOB", "Bob Tran", "bob@gmail.com", "0912345678", locBob, CustomerRiskTier::NEW, false);
-        cBob.addTrustedDevice("DEV_BOB");
-        cBob.addLinkedAccount("ACC_002");
-        customerRepo_.add(cBob);
-        customerRepo_.syncToDisk("data/customers.txt");
-        bob_ = customerRepo_.findById("CUST_BOB");
-    }
-
-    if (!charlie_) charlie_ = customerRepo_.findById("CUST_CHARLIE");
-    if (!charlie_) {
-        Location locCharlie("Vietnam", "Ho Chi Minh", 10.8231, 106.6297);
-        Customer cCharlie("CUST_CHARLIE", "Charlie Le", "charlie@gmail.com", "0988776655", locCharlie, CustomerRiskTier::SUSPICIOUS, false);
-        cCharlie.addTrustedDevice("DEV_CHARLIE");
-        cCharlie.addLinkedAccount("ACC_003");
-        customerRepo_.add(cCharlie);
-        customerRepo_.syncToDisk("data/customers.txt");
-        charlie_ = customerRepo_.findById("CUST_CHARLIE");
-    }
-
-    // 2. Đảm bảo thực thể Account tồn tại, khớp ID và có số dư dồi dào phục vụ kiểm thử
-    if (!accAlice_) {
-        accAlice_ = accountRepo_.findById("ACC_001");
-        if (!accAlice_) accAlice_ = accountRepo_.findById("ACC_ALICE");
-        if (!accAlice_) {
-            auto accs = accountRepo_.findByCustomerId("CUST_ALICE");
-            if (!accs.empty()) accAlice_ = accs[0];
+    // Phím tắt Ctrl + K chuyển nhanh vào ô tìm kiếm
+    auto* searchShortcut = new QShortcut(QKeySequence("Ctrl+K"), this);
+    connect(searchShortcut, &QShortcut::activated, this, [this]() {
+        if (mainStack_->currentIndex() != 0) {
+            navDashboard_->setChecked(true);
+            mainStack_->setCurrentIndex(0);
         }
-    }
-    if (!accAlice_) {
-        Account aAlice("ACC_001", "CUST_ALICE", 10000.0, "USD");
-        accountRepo_.add(aAlice);
-        accountRepo_.syncToDisk("data/accounts.txt");
-        accAlice_ = accountRepo_.findById("ACC_001");
-    }
-    if (accAlice_ && accAlice_->getBalance() < 500.0) {
-        accAlice_->setBalance(10000.0);
-        accountRepo_.update(*accAlice_);
-        accountRepo_.syncToDisk("data/accounts.txt");
-    }
-
-    if (!accBob_) {
-        accBob_ = accountRepo_.findById("ACC_002");
-        if (!accBob_) accBob_ = accountRepo_.findById("ACC_BOB");
-        if (!accBob_) {
-            auto accs = accountRepo_.findByCustomerId("CUST_BOB");
-            if (!accs.empty()) accBob_ = accs[0];
-        }
-    }
-    if (!accBob_) {
-        Account aBob("ACC_002", "CUST_BOB", 20000.0, "USD");
-        accountRepo_.add(aBob);
-        accountRepo_.syncToDisk("data/accounts.txt");
-        accBob_ = accountRepo_.findById("ACC_002");
-    }
-    if (accBob_ && accBob_->getBalance() < 5000.0) {
-        accBob_->setBalance(20000.0);
-        accountRepo_.update(*accBob_);
-        accountRepo_.syncToDisk("data/accounts.txt");
-    }
-
-    if (!accCharlie_) {
-        accCharlie_ = accountRepo_.findById("ACC_003");
-        if (!accCharlie_) accCharlie_ = accountRepo_.findById("ACC_CHARLIE");
-        if (!accCharlie_) {
-            auto accs = accountRepo_.findByCustomerId("CUST_CHARLIE");
-            if (!accs.empty()) accCharlie_ = accs[0];
-        }
-    }
-    if (!accCharlie_) {
-        Account aCharlie("ACC_003", "CUST_CHARLIE", 50000.0, "USD");
-        accountRepo_.add(aCharlie);
-        accountRepo_.syncToDisk("data/accounts.txt");
-        accCharlie_ = accountRepo_.findById("ACC_003");
-    }
-    if (accCharlie_ && accCharlie_->getBalance() < 15000.0) {
-        accCharlie_->setBalance(50000.0);
-        accountRepo_.update(*accCharlie_);
-        accountRepo_.syncToDisk("data/accounts.txt");
-    }
+        txtSearch_->setFocus();
+        txtSearch_->selectAll();
+    });
 }
 
 void MainWindow::setupUi() {
-    auto *centralWidget = new QWidget(this);
-    centralWidget->setObjectName("centralWidget");
-    setCentralWidget(centralWidget);
-
-    auto *rootLayout = new QVBoxLayout(centralWidget);
+    auto* central = new QWidget(this);
+    auto* rootLayout = new QVBoxLayout(central);
     rootLayout->setContentsMargins(0, 0, 0, 0);
     rootLayout->setSpacing(0);
 
-    // 1. TOP HEADER (Toàn bộ chiều ngang phía trên)
     rootLayout->addWidget(createTopHeader());
 
-    // 2. PHẦN THÂN: LEFT SIDEBAR + MAIN STACK
-    auto *bodyWidget = new QWidget();
-    auto *bodyLayout = new QHBoxLayout(bodyWidget);
+    auto* bodyLayout = new QHBoxLayout();
     bodyLayout->setContentsMargins(0, 0, 0, 0);
     bodyLayout->setSpacing(0);
 
-    // Sidebar bên trái
-    bodyLayout->addWidget(createLeftSidebar());
+    bodyLayout->addWidget(createSidebar());
 
-    // Stack hiển thị nội dung chính
-    mainStack_ = new QStackedWidget();
-    mainStack_->addWidget(createDashboardPage());             // Trang 0: Tổng quan (Exact match ảnh người dùng)
-    mainStack_->addWidget(createTransactionManagementPage());  // Trang 1: Giao dịch & Quản lý Tài khoản / Khách hàng
-    mainStack_->addWidget(createRiskEnginePage());             // Trang 2: Động cơ rủi ro & Review Queue
-    mainStack_->addWidget(createBlacklistPage());              // Trang 3: Luật gian lận & Blacklist HashMap
-    mainStack_->addWidget(createMlDatasetPage());              // Trang 4: ML & Dữ liệu
-
+    mainStack_ = new QStackedWidget(central);
+    mainStack_->setObjectName("mainStack");
+    mainStack_->addWidget(createDashboardPage());              // Index 0
+    mainStack_->addWidget(createTransactionManagementPage());  // Index 1
+    mainStack_->addWidget(createRiskEnginePage());             // Index 2
+    mainStack_->addWidget(createBlacklistPage());              // Index 3
+    mainStack_->addWidget(createMlDatasetPage());              // Index 4
     bodyLayout->addWidget(mainStack_, 1);
-    rootLayout->addWidget(bodyWidget, 1);
+
+    rootLayout->addLayout(bodyLayout, 1);
+    setCentralWidget(central);
 }
 
-// =========================================================================
-// 1. TOP HEADER COMPONENT
-// =========================================================================
+// ============================================================================
+// TOP HEADER (64px)
+// ============================================================================
 QWidget* MainWindow::createTopHeader() {
-    auto *header = new QWidget();
+    auto* header = new QFrame(this);
     header->setObjectName("topHeader");
-    header->setFixedHeight(58);
+    header->setFixedHeight(64);
 
-    auto *lay = new QHBoxLayout(header);
-    lay->setContentsMargins(18, 0, 18, 0);
-    lay->setSpacing(16);
+    auto* layout = new QHBoxLayout(header);
+    layout->setContentsMargins(18, 0, 18, 0);
+    layout->setSpacing(12);
 
-    // Logo & Brand Name
-    auto *logoBox = new QWidget();
-    auto *logoLay = new QHBoxLayout(logoBox);
-    logoLay->setContentsMargins(0, 0, 0, 0);
-    logoLay->setSpacing(10);
+    // Brand PBL2
+    auto* lblBadge = new QLabel("P2", header);
+    lblBadge->setObjectName("lblBrandBadge");
+    lblBadge->setAlignment(Qt::AlignCenter);
+    lblBadge->setFixedSize(36, 36);
+    NeonTheme::applyNeonGlow(lblBadge, QColor(NeonTheme::NEON_CYAN), 14.0, 140);
 
-    auto *lblShieldIcon = new QLabel(QString::fromUtf8("🛡️"));
-    lblShieldIcon->setStyleSheet("font-size: 26px; color: #38BDF8;");
+    auto* brandCol = new QVBoxLayout();
+    brandCol->setSpacing(0);
+    brandCol->setContentsMargins(0, 0, 0, 0);
+    auto* lblBrand = new QLabel("PBL2", header);
+    lblBrand->setObjectName("lblBrand");
+    NeonTheme::applyNeonGlow(lblBrand, QColor(NeonTheme::NEON_CYAN), 12.0, 100);
+    lblAppSub_ = new QLabel(header);
+    lblAppSub_->setProperty("role", "muted");
+    brandCol->addWidget(lblBrand);
+    brandCol->addWidget(lblAppSub_);
 
-    auto *titleBox = new QWidget();
-    auto *titleLay = new QVBoxLayout(titleBox);
-    titleLay->setContentsMargins(0, 0, 0, 0);
-    titleLay->setSpacing(0);
+    layout->addWidget(lblBadge);
+    layout->addLayout(brandCol);
+    layout->addSpacing(20);
 
-    auto *lblMainTitle = new QLabel("PBL2");
-    lblMainTitle->setStyleSheet("color: #FFFFFF; font-size: 16px; font-weight: 800; letter-spacing: 0.8px;");
-
-    auto *lblSubTitle = new QLabel(I18n::instance().t(
-        QString::fromUtf8("Hệ thống Phát hiện Gian lận Thanh toán & Quản trị Rủi ro"),
-        "Electronic Payment Fraud Detection & Risk Management System"
-    ));
-    lblSubTitle->setStyleSheet("color: #64748B; font-size: 11px; font-weight: 500;");
-
-    titleLay->addWidget(lblMainTitle);
-    titleLay->addWidget(lblSubTitle);
-
-    logoLay->addWidget(lblShieldIcon);
-    logoLay->addWidget(titleBox);
-    lay->addWidget(logoBox);
-
-    lay->addStretch();
-
-    // Thanh tìm kiếm nhanh ở giữa (Search Bar + Ctrl + K badge)
-    auto *searchBox = new QWidget();
-    searchBox->setObjectName("searchContainer");
-    searchBox->setFixedWidth(420);
+    // Search box + badge Ctrl + K
+    auto* searchBox = new QFrame(header);
+    searchBox->setObjectName("searchBox");
     searchBox->setFixedHeight(36);
-    auto *searchLay = new QHBoxLayout(searchBox);
-    searchLay->setContentsMargins(10, 0, 10, 0);
-    searchLay->setSpacing(8);
+    searchBox->setMinimumWidth(290);
+    searchBox->setMaximumWidth(380);
+    auto* searchLayout = new QHBoxLayout(searchBox);
+    searchLayout->setContentsMargins(10, 0, 8, 0);
+    searchLayout->setSpacing(6);
 
-    auto *lblSearchIcon = new QLabel(QString::fromUtf8("🔍"));
-    lblSearchIcon->setStyleSheet("color: #64748B; font-size: 13px;");
+    txtSearch_ = new QLineEdit(searchBox);
+    txtSearch_->setObjectName("txtSearch_");
+    connect(txtSearch_, &QLineEdit::textChanged, this, &MainWindow::handleSearchChanged);
 
-    txtSearch_ = new QLineEdit();
-    txtSearch_->setObjectName("headerSearchInput");
-    txtSearch_->setPlaceholderText(I18n::instance().t(
-        QString::fromUtf8("Tìm kiếm theo ID, thẻ, tài khoản, IP..."),
-        "Search by ID, card, account, IP..."
-    ));
-    txtSearch_->setStyleSheet("background: transparent; border: none; color: #F8FAFC; font-size: 12px;");
-    connect(txtSearch_, &QLineEdit::textChanged, this, &MainWindow::handleSearchFilter);
+    auto* lblKbd = new QLabel("Ctrl + K", searchBox);
+    lblKbd->setObjectName("lblKbd");
+    searchLayout->addWidget(txtSearch_, 1);
+    searchLayout->addWidget(lblKbd);
+    layout->addWidget(searchBox, 1);
 
-    auto *lblKbd = new QLabel("Ctrl + K");
-    lblKbd->setObjectName("kbdBadge");
-    lblKbd->setStyleSheet("background-color: #1E293B; color: #94A3B8; font-size: 11px; padding: 2px 6px; border-radius: 4px; border: 1px solid #334155;");
+    layout->addStretch();
 
-    searchLay->addWidget(lblSearchIcon);
-    searchLay->addWidget(txtSearch_, 1);
-    searchLay->addWidget(lblKbd);
-    lay->addWidget(searchBox);
-
-    lay->addStretch();
-
-    // Nút giới thiệu hệ thống
-    btnAbout_ = new QPushButton(I18n::instance().t(
-        QString::fromUtf8("ℹ️ Giới thiệu hệ thống"),
-        "ℹ️ About System"
-    ));
-    btnAbout_->setObjectName("btnAboutSystem");
+    // About button
+    btnAbout_ = new QPushButton(header);
+    btnAbout_->setObjectName("btnAbout");
     btnAbout_->setCursor(Qt::PointingHandCursor);
-    btnAbout_->setFixedHeight(32);
-    btnAbout_->setStyleSheet("background-color: #131F3F; color: #38BDF8; border: 1px solid #1E2D5A; border-radius: 16px; padding: 4px 12px; font-weight: bold; font-size: 11px;");
     connect(btnAbout_, &QPushButton::clicked, this, &MainWindow::showAboutDialog);
-    lay->addWidget(btnAbout_);
+    layout->addWidget(btnAbout_);
 
-    // Nút chuyển đổi ngôn ngữ
-    btnLang_ = new QPushButton(I18n::instance().t(
-        QString::fromUtf8("🌐 Ngôn ngữ: Tiếng Việt"),
-        "🌐 Language: English"
-    ));
-    btnLang_->setObjectName("btnLanguageToggle");
+    // Language toggle VI / EN
+    btnLang_ = new QPushButton("VI / EN", header);
+    btnLang_->setObjectName("btnLang");
     btnLang_->setCursor(Qt::PointingHandCursor);
-    btnLang_->setFixedHeight(32);
-    btnLang_->setStyleSheet("background-color: #131F3F; color: #38BDF8; border: 1px solid #1E2D5A; border-radius: 16px; padding: 4px 12px; font-weight: bold; font-size: 11px;");
-    connect(btnLang_, &QPushButton::clicked, this, &MainWindow::handleToggleLanguage);
-    lay->addWidget(btnLang_);
+    connect(btnLang_, &QPushButton::clicked, this, &MainWindow::handleLanguageToggle);
+    layout->addWidget(btnLang_);
 
-    // Chuông thông báo (Notification Bell with Badge 3)
-    auto *bellBtn = new QPushButton(QString::fromUtf8("🔔 3"));
-    bellBtn->setObjectName("bellButton");
-    bellBtn->setCursor(Qt::PointingHandCursor);
-    bellBtn->setStyleSheet("background-color: #131F3F; color: #EF4444; font-weight: bold; font-size: 12px; border: 1px solid #1E2D5A; border-radius: 16px; padding: 4px 10px;");
-    lay->addWidget(bellBtn);
+    // Notification Bell
+    bellBtn_ = new QPushButton("🔔 3", header);
+    bellBtn_->setObjectName("bellBtn");
+    bellBtn_->setCursor(Qt::PointingHandCursor);
+    connect(bellBtn_, &QPushButton::clicked, this, [this]() {
+        navRiskEngine_->setChecked(true);
+        mainStack_->setCurrentIndex(2);
+    });
+    layout->addWidget(bellBtn_);
 
-    // Trạng thái hệ thống: "🟢 Engine sẵn sàng"
-    auto *engineStatusPill = new QWidget();
-    engineStatusPill->setObjectName("engineStatusPill");
-    engineStatusPill->setFixedHeight(32);
-    auto *stLay = new QHBoxLayout(engineStatusPill);
-    stLay->setContentsMargins(10, 0, 10, 0);
-    stLay->setSpacing(6);
+    // Engine Ready Pill
+    lblEngineStatus_ = new QLabel(header);
+    lblEngineStatus_->setObjectName("lblEngineStatus");
+    NeonTheme::applyNeonGlow(lblEngineStatus_, QColor(NeonTheme::NEON_EMERALD), 12.0, 95);
+    layout->addWidget(lblEngineStatus_);
 
-    auto *lblDot = new QLabel("●");
-    lblDot->setStyleSheet("color: #10B981; font-size: 14px;");
-    auto *lblEngineReady = new QLabel(I18n::instance().t(
-        QString::fromUtf8("Engine sẵn sàng"),
-        "Engine Ready"
-    ));
-    lblEngineReady->setStyleSheet("color: #E2E8F0; font-size: 11px; font-weight: 600;");
+    // Admin Profile Menu
+    btnAdminProfile_ = new QToolButton(header);
+    btnAdminProfile_->setObjectName("btnAdminProfile");
+    btnAdminProfile_->setPopupMode(QToolButton::InstantPopup);
+    btnAdminProfile_->setCursor(Qt::PointingHandCursor);
 
-    stLay->addWidget(lblDot);
-    stLay->addWidget(lblEngineReady);
-    lay->addWidget(engineStatusPill);
+    const QString user = authService_ ? authService_->getSessionUsername() : "admin";
+    const QString role = authService_ ? authService_->getSessionRole() : "SOC Risk Administrator";
+    btnAdminProfile_->setText(QString("👤 %1 ▾").arg(user));
 
-    // Hồ sơ Quản trị viên: "👤 Admin ▼"
-    std::string adminDisplay = "Admin";
-    if (authService_ && authService_->isAuthenticated()) {
-        adminDisplay = authService_->getSessionUsername();
-    }
-
-    auto *adminBtn = new QPushButton(QString::fromUtf8("👤 %1  ▼").arg(QString::fromStdString(adminDisplay)));
-    adminBtn->setObjectName("adminProfileBtn");
-    adminBtn->setCursor(Qt::PointingHandCursor);
-    adminBtn->setFixedHeight(32);
-    adminBtn->setStyleSheet("background-color: #131F3F; color: #F8FAFC; border: 1px solid #1E2D5A; border-radius: 16px; padding: 4px 14px; font-weight: bold; font-size: 12px;");
-
-    // Menu dropdown khi click vào Admin
-    auto *adminMenu = new QMenu(this);
-    adminMenu->setStyleSheet("background-color: #131F3F; color: #F8FAFC; border: 1px solid #1E2D5A; padding: 4px;");
-    auto *actInfo = adminMenu->addAction(I18n::instance().t(
-        QString::fromUtf8("👤 Vai trò: Quản trị viên rủi ro"),
-        "👤 Role: Risk Administrator"
-    ));
+    auto* menu = new QMenu(btnAdminProfile_);
+    auto* actInfo = new QAction(QString("%1 — %2").arg(user, role), menu);
     actInfo->setEnabled(false);
-    adminMenu->addSeparator();
-    auto *actLogout = adminMenu->addAction(I18n::instance().t(
-        QString::fromUtf8("🚪 Đăng xuất"),
-        "🚪 Sign Out"
-    ));
-    connect(actLogout, &QAction::triggered, this, &MainWindow::handleLogout);
-    adminBtn->setMenu(adminMenu);
-
-    lay->addWidget(adminBtn);
+    menu->addAction(actInfo);
+    menu->addSeparator();
+    actLogout_ = new QAction(TR("menu_logout"), menu);
+    connect(actLogout_, &QAction::triggered, this, &MainWindow::logoutRequested);
+    menu->addAction(actLogout_);
+    btnAdminProfile_->setMenu(menu);
+    layout->addWidget(btnAdminProfile_);
 
     return header;
 }
 
-// =========================================================================
-// 2. LEFT SIDEBAR COMPONENT
-// =========================================================================
-QWidget* MainWindow::createLeftSidebar() {
-    auto *sidebar = new QWidget();
-    sidebar->setObjectName("leftSidebar");
-    sidebar->setFixedWidth(190);
+// ============================================================================
+// LEFT SIDEBAR (240px) — 5 Pages + 1 Demo Scenarios Dialog
+// ============================================================================
+QWidget* MainWindow::createSidebar() {
+    auto* sidebar = new QFrame(this);
+    sidebar->setObjectName("sidebar");
+    sidebar->setFixedWidth(240);
 
-    auto *lay = new QVBoxLayout(sidebar);
-    lay->setContentsMargins(10, 16, 10, 16);
-    lay->setSpacing(6);
+    auto* layout = new QVBoxLayout(sidebar);
+    layout->setContentsMargins(14, 18, 14, 18);
+    layout->setSpacing(8);
 
-    auto addNavItem = [this, lay](int pageIdx, const QString& icon, const QString& label) {
-        auto *btn = new QPushButton(QString("%1  %2").arg(icon, label));
-        btn->setObjectName(pageIdx == 0 ? "navItemActive" : "navItem");
+    navGroup_ = new QButtonGroup(this);
+    navGroup_->setExclusive(true);
+
+    auto makeNav = [&](int index) -> QPushButton* {
+        auto* btn = new QPushButton(sidebar);
+        btn->setProperty("nav", true);
+        btn->setCheckable(true);
         btn->setCursor(Qt::PointingHandCursor);
-        btn->setFixedHeight(38);
-        btn->setStyleSheet(pageIdx == 0 ?
-            "QPushButton { background-color: #0284C7; color: #FFFFFF; font-weight: bold; border-radius: 8px; text-align: left; padding-left: 14px; border: none; font-size: 12px; }" :
-            "QPushButton { background: transparent; color: #94A3B8; font-weight: 600; border-radius: 8px; text-align: left; padding-left: 14px; border: none; font-size: 12px; }"
-            "QPushButton:hover { background-color: #131F3F; color: #F8FAFC; }"
-        );
-
-        connect(btn, &QPushButton::clicked, [this, pageIdx]() {
-            handleNavButtonClicked(pageIdx);
+        navGroup_->addButton(btn, index);
+        layout->addWidget(btn);
+        connect(btn, &QPushButton::clicked, this, [this, index]() {
+            mainStack_->setCurrentIndex(index);
         });
-
-        navButtons_.push_back(btn);
-        lay->addWidget(btn);
+        return btn;
     };
 
-    addNavItem(0, QString::fromUtf8("🏠"), I18n::instance().t(QString::fromUtf8("Tổng quan"), "Overview"));
-    addNavItem(1, QString::fromUtf8("⇄"), I18n::instance().t(QString::fromUtf8("Giao dịch"), "Transactions"));
-    addNavItem(2, QString::fromUtf8("🛡️"), I18n::instance().t(QString::fromUtf8("Động cơ rủi ro"), "Risk Engine"));
-    addNavItem(3, QString::fromUtf8("📋"), I18n::instance().t(QString::fromUtf8("Luật gian lận"), "Fraud Rules"));
-    addNavItem(4, QString::fromUtf8("🤖"), I18n::instance().t(QString::fromUtf8("ML & Dữ liệu"), "ML & Datasets"));
-    addNavItem(5, QString::fromUtf8("▶"), I18n::instance().t(QString::fromUtf8("Demo kịch bản"), "Demo Scenarios"));
+    navDashboard_  = makeNav(0);
+    navCustomers_  = makeNav(1);
+    navRiskEngine_ = makeNav(2);
+    navBlacklist_  = makeNav(3);
+    navMlData_     = makeNav(4);
+    navDashboard_->setChecked(true);
 
-    lay->addStretch();
+    layout->addSpacing(8);
+    auto* divider = new QFrame(sidebar);
+    divider->setProperty("divider", true);
+    layout->addWidget(divider);
+    layout->addSpacing(8);
 
-    // Logo thương hiệu ở chân Sidebar (Glowing Shield)
-    auto *brandCard = new QWidget();
-    brandCard->setObjectName("brandCard");
-    auto *bLay = new QVBoxLayout(brandCard);
-    bLay->setContentsMargins(10, 12, 10, 12);
-    bLay->setSpacing(4);
-    bLay->setAlignment(Qt::AlignCenter);
+    // Mục 6: Mở hộp thoại Demo kịch bản
+    navDemoBtn_ = new QPushButton(sidebar);
+    navDemoBtn_->setObjectName("navDemoScenarios");
+    navDemoBtn_->setCursor(Qt::PointingHandCursor);
+    connect(navDemoBtn_, &QPushButton::clicked, this, &MainWindow::showDemoScenariosDialog);
+    layout->addWidget(navDemoBtn_);
 
-    auto *lblBigShield = new QLabel(QString::fromUtf8("🛡️"));
-    lblBigShield->setAlignment(Qt::AlignCenter);
-    lblBigShield->setStyleSheet("font-size: 34px; color: #0284C7;");
+    layout->addStretch();
 
-    auto *lblBrandName = new QLabel("PBL2");
-    lblBrandName->setAlignment(Qt::AlignCenter);
-    lblBrandName->setStyleSheet("color: #FFFFFF; font-weight: bold; font-size: 12px; letter-spacing: 0.5px;");
-
-    auto *lblSlogan1 = new QLabel("Secure Payments");
-    lblSlogan1->setAlignment(Qt::AlignCenter);
-    lblSlogan1->setStyleSheet("color: #64748B; font-size: 11px;");
-
-    auto *lblSlogan2 = new QLabel("Safer Tomorrow");
-    lblSlogan2->setAlignment(Qt::AlignCenter);
-    lblSlogan2->setStyleSheet("color: #64748B; font-size: 11px;");
-
-    bLay->addWidget(lblBigShield);
-    bLay->addWidget(lblBrandName);
-    bLay->addWidget(lblSlogan1);
-    bLay->addWidget(lblSlogan2);
-
-    lay->addWidget(brandCard);
+    // Footer thông tin phiên bản C++17 / Qt6
+    auto* footerCard = new QFrame(sidebar);
+    footerCard->setProperty("subcard", true);
+    auto* fl = new QVBoxLayout(footerCard);
+    fl->setContentsMargins(12, 10, 12, 10);
+    fl->setSpacing(2);
+    auto* lblVer = new QLabel("EPFD-RAS v1.0.0", footerCard);
+    lblVer->setProperty("role", "mono");
+    auto* lblStack = new QLabel("C++17 • Qt6 Widgets • 4 Rules", footerCard);
+    lblStack->setProperty("role", "muted");
+    fl->addWidget(lblVer);
+    fl->addWidget(lblStack);
+    layout->addWidget(footerCard);
 
     return sidebar;
 }
 
-void MainWindow::handleNavButtonClicked(int pageIndex) {
-    if (pageIndex == 5) {
-        // Nút Demo kịch bản: chuyển sang Dashboard và mở Dialog kịch bản
-        currentPageIndex_ = 0;
-        mainStack_->setCurrentIndex(0);
-        for (size_t i = 0; i < navButtons_.size(); ++i) {
-            if (i == 5 || i == 0) {
-                navButtons_[i]->setStyleSheet(
-                    "QPushButton { background-color: #0284C7; color: #FFFFFF; font-weight: bold; border-radius: 8px; text-align: left; padding-left: 14px; border: none; font-size: 12px; }"
-                );
-            } else {
-                navButtons_[i]->setStyleSheet(
-                    "QPushButton { background: transparent; color: #94A3B8; font-weight: 600; border-radius: 8px; text-align: left; padding-left: 14px; border: none; font-size: 12px; }"
-                    "QPushButton:hover { background-color: #131F3F; color: #F8FAFC; }"
-                );
-            }
-        }
-        showDemoScenariosDialog();
-        return;
-    }
+// ============================================================================
+// PAGE 0: DASHBOARD (Tổng quan)
+// ============================================================================
+QWidget* MainWindow::createDashboardPage() {
+    auto* page = new QWidget(this);
+    auto* outer = new QHBoxLayout(page);
+    outer->setContentsMargins(16, 16, 16, 16);
+    outer->setSpacing(16);
 
-    currentPageIndex_ = pageIndex;
-    mainStack_->setCurrentIndex(pageIndex);
+    // Cột chính bên trái (có scroll để mượt trên màn hình 1280x800)
+    auto* scrollArea = new QScrollArea(page);
+    scrollArea->setWidgetResizable(true);
+    scrollArea->setFrameShape(QFrame::NoFrame);
 
-    for (size_t i = 0; i < navButtons_.size(); ++i) {
-        if (static_cast<int>(i) == pageIndex) {
-            navButtons_[i]->setStyleSheet(
-                "QPushButton { background-color: #0284C7; color: #FFFFFF; font-weight: bold; border-radius: 8px; text-align: left; padding-left: 14px; border: none; font-size: 12px; }"
-            );
-        } else {
-            navButtons_[i]->setStyleSheet(
-                "QPushButton { background: transparent; color: #94A3B8; font-weight: 600; border-radius: 8px; text-align: left; padding-left: 14px; border: none; font-size: 12px; }"
-                "QPushButton:hover { background-color: #131F3F; color: #F8FAFC; }"
-            );
-        }
-    }
+    auto* leftContainer = new QWidget();
+    auto* leftCol = new QVBoxLayout(leftContainer);
+    leftCol->setContentsMargins(0, 0, 4, 0);
+    leftCol->setSpacing(14);
+
+    // 1. Banner Quy trình 3 bước
+    auto* banner = new QFrame(leftContainer);
+    banner->setObjectName("pipelineBanner");
+    auto* banLayout = new QHBoxLayout(banner);
+    banLayout->setContentsMargins(14, 12, 14, 12);
+    banLayout->setSpacing(10);
+
+    auto makeStep = [&](QLabel*& titleOut, QLabel*& descOut, const QString& accentHex) -> QFrame* {
+        auto* f = new QFrame(banner);
+        f->setProperty("pipeStep", true);
+        auto* vl = new QVBoxLayout(f);
+        vl->setContentsMargins(12, 8, 12, 8);
+        vl->setSpacing(3);
+        titleOut = new QLabel(f);
+        titleOut->setStyleSheet(QString("color: %1; font-weight: 700; font-size: 12px;").arg(accentHex));
+        descOut = new QLabel(f);
+        descOut->setProperty("role", "muted");
+        descOut->setWordWrap(true);
+        vl->addWidget(titleOut);
+        vl->addWidget(descOut);
+        return f;
+    };
+
+    auto* step1 = makeStep(lblPipe1Title_, lblPipe1Desc_, NeonTheme::NEON_CYAN);
+    auto* step2 = makeStep(lblPipe2Title_, lblPipe2Desc_, NeonTheme::NEON_BLUE);
+
+    auto* step3 = new QFrame(banner);
+    step3->setProperty("pipeStep", true);
+    auto* s3l = new QVBoxLayout(step3);
+    s3l->setContentsMargins(12, 8, 12, 8);
+    s3l->setSpacing(5);
+    lblPipe3Title_ = new QLabel(step3);
+    lblPipe3Title_->setStyleSheet("color: #00FF9D; font-weight: 700; font-size: 12px;");
+    auto* pillRow = new QHBoxLayout();
+    pillRow->setSpacing(5);
+    auto addPill = [&](const QString& txt, const QString& badgeType) {
+        auto* b = new QLabel(txt, step3);
+        b->setProperty("badge", badgeType);
+        pillRow->addWidget(b);
+    };
+    addPill("APPROVE", "approve");
+    addPill("CHALLENGE", "challenge");
+    addPill("REVIEW", "review");
+    addPill("BLOCK", "block");
+    pillRow->addStretch();
+    s3l->addWidget(lblPipe3Title_);
+    s3l->addLayout(pillRow);
+
+    auto makeArrow = [&]() -> QLabel* {
+        auto* a = new QLabel("→", banner);
+        a->setStyleSheet("color: #00E5FF; font-size: 18px; font-weight: 800;");
+        a->setAlignment(Qt::AlignCenter);
+        return a;
+    };
+
+    banLayout->addWidget(step1, 1);
+    banLayout->addWidget(makeArrow());
+    banLayout->addWidget(step2, 1);
+    banLayout->addWidget(makeArrow());
+    banLayout->addWidget(step3, 1);
+    leftCol->addWidget(banner);
+
+    // 2. Hàng 4 thẻ KPI + SparklineWidget
+    auto* kpiRow = new QHBoxLayout();
+    kpiRow->setSpacing(12);
+
+    auto makeKpiCard = [&](const QString& objName, const QColor& color,
+                           QLabel*& titleLbl, QLabel*& valLbl, SparklineWidget*& sparkOut) -> QFrame* {
+        auto* card = new QFrame(leftContainer);
+        card->setObjectName(objName);
+        card->setMinimumHeight(96);
+        auto* vl = new QVBoxLayout(card);
+        vl->setContentsMargins(14, 12, 14, 10);
+        vl->setSpacing(6);
+
+        titleLbl = new QLabel(card);
+        titleLbl->setProperty("role", "subtitle");
+        vl->addWidget(titleLbl);
+
+        auto* mid = new QHBoxLayout();
+        mid->setSpacing(8);
+        valLbl = new QLabel("0", card);
+        valLbl->setProperty("kpiValue", true);
+        valLbl->setStyleSheet(QString("color: %1;").arg(color.name()));
+
+        sparkOut = new SparklineWidget(color, card);
+        mid->addWidget(valLbl);
+        mid->addWidget(sparkOut, 1);
+        vl->addLayout(mid);
+        return card;
+    };
+
+    kpiRow->addWidget(makeKpiCard("kpiCardTotal",   QColor(NeonTheme::NEON_CYAN),    lblKpiTotalTitle_,   lblKpiTotalVal_,   sparkTotal_), 1);
+    kpiRow->addWidget(makeKpiCard("kpiCardApprove", QColor(NeonTheme::NEON_EMERALD), lblKpiApproveTitle_, lblKpiApproveVal_, sparkApprove_), 1);
+    kpiRow->addWidget(makeKpiCard("kpiCardReview",  QColor(NeonTheme::NEON_AMBER),   lblKpiReviewTitle_,  lblKpiReviewVal_,  sparkReview_), 1);
+    kpiRow->addWidget(makeKpiCard("kpiCardBlock",   QColor(NeonTheme::NEON_CRIMSON), lblKpiBlockTitle_,   lblKpiBlockVal_,   sparkBlock_), 1);
+    leftCol->addLayout(kpiRow);
+
+    sparkTotal_->setData({4650, 4710, 4780, 4820, 4890, 4940, 5000});
+    sparkApprove_->setData({4310, 4370, 4420, 4465, 4520, 4568, 4612});
+    sparkReview_->setData({242, 250, 248, 256, 263, 270, 276});
+    sparkBlock_->setData({98, 90, 112, 99, 107, 102, 112});
+
+    // 3. Hàng 2 biểu đồ (TrendChartWidget + DonutChartWidget)
+    auto* chartsRow = new QHBoxLayout();
+    chartsRow->setSpacing(12);
+
+    // Trend Card
+    auto* trendCard = new QFrame(leftContainer);
+    trendCard->setProperty("card", true);
+    trendCard->setMinimumHeight(248);
+    auto* tcLayout = new QVBoxLayout(trendCard);
+    tcLayout->setContentsMargins(14, 12, 14, 12);
+    tcLayout->setSpacing(6);
+
+    auto* trendHead = new QHBoxLayout();
+    lblTrendTitle_ = new QLabel(trendCard);
+    lblTrendTitle_->setProperty("role", "sectionTitle");
+    cmbDays_ = new QComboBox(trendCard);
+    cmbDays_->setFixedWidth(138);
+    connect(cmbDays_, QOverload<int>::of(&QComboBox::currentIndexChanged),
+            this, &MainWindow::handleDaysFilterChanged);
+    trendHead->addWidget(lblTrendTitle_);
+    trendHead->addStretch();
+    trendHead->addWidget(cmbDays_);
+    tcLayout->addLayout(trendHead);
+
+    trendChart_ = new TrendChartWidget(trendCard);
+    tcLayout->addWidget(trendChart_, 1);
+
+    // Donut Card
+    auto* donutCard = new QFrame(leftContainer);
+    donutCard->setProperty("card", true);
+    donutCard->setMinimumHeight(248);
+    auto* dcLayout = new QVBoxLayout(donutCard);
+    dcLayout->setContentsMargins(14, 12, 14, 12);
+    dcLayout->setSpacing(8);
+
+    lblDonutTitle_ = new QLabel(donutCard);
+    lblDonutTitle_->setProperty("role", "sectionTitle");
+    dcLayout->addWidget(lblDonutTitle_);
+
+    auto* donutBody = new QHBoxLayout();
+    donutBody->setSpacing(12);
+    donutChart_ = new DonutChartWidget(donutCard);
+    donutBody->addWidget(donutChart_, 0, Qt::AlignCenter);
+
+    auto* legendCol = new QVBoxLayout();
+    legendCol->setSpacing(10);
+    legendCol->addStretch();
+    lblLegendApprove_ = new QLabel(donutCard);
+    lblLegendApprove_->setStyleSheet("color: #00FF9D; font-family: 'JetBrains Mono', Consolas; font-size: 12px; font-weight: 700;");
+    lblLegendReview_ = new QLabel(donutCard);
+    lblLegendReview_->setStyleSheet("color: #FFB800; font-family: 'JetBrains Mono', Consolas; font-size: 12px; font-weight: 700;");
+    lblLegendBlock_ = new QLabel(donutCard);
+    lblLegendBlock_->setStyleSheet("color: #FF3366; font-family: 'JetBrains Mono', Consolas; font-size: 12px; font-weight: 700;");
+    legendCol->addWidget(lblLegendApprove_);
+    legendCol->addWidget(lblLegendReview_);
+    legendCol->addWidget(lblLegendBlock_);
+    legendCol->addStretch();
+    donutBody->addLayout(legendCol, 1);
+    dcLayout->addLayout(donutBody, 1);
+
+    chartsRow->addWidget(trendCard, 63);
+    chartsRow->addWidget(donutCard, 37);
+    leftCol->addLayout(chartsRow);
+
+    // 4. Bảng Giao dịch gần đây (9 cột)
+    auto* recentCard = new QFrame(leftContainer);
+    recentCard->setProperty("card", true);
+    auto* recLayout = new QVBoxLayout(recentCard);
+    recLayout->setContentsMargins(14, 12, 14, 12);
+    recLayout->setSpacing(8);
+
+    auto* recHead = new QHBoxLayout();
+    lblRecentTitle_ = new QLabel(recentCard);
+    lblRecentTitle_->setProperty("role", "sectionTitle");
+    lblRecentHint_ = new QLabel(recentCard);
+    lblRecentHint_->setProperty("role", "muted");
+    recHead->addWidget(lblRecentTitle_);
+    recHead->addStretch();
+    recHead->addWidget(lblRecentHint_);
+    recLayout->addLayout(recHead);
+
+    tableRecent_ = new QTableWidget(recentCard);
+    tableRecent_->setMinimumHeight(250);
+    configureNeonTable(tableRecent_, {"#", "TX ID", "Time", "Amount", "Vel", "Device", "ML", "Score", "Decision"});
+    tableRecent_->setColumnWidth(0, 36);
+    tableRecent_->setColumnWidth(1, 152);
+    tableRecent_->setColumnWidth(2, 82);
+    tableRecent_->setColumnWidth(3, 96);
+    tableRecent_->setColumnWidth(4, 86);
+    tableRecent_->setColumnWidth(5, 96);
+    tableRecent_->setColumnWidth(6, 78);
+    tableRecent_->setColumnWidth(7, 94);
+    connect(tableRecent_, &QTableWidget::cellClicked, this, &MainWindow::handleRecentTableClicked);
+    recLayout->addWidget(tableRecent_);
+    leftCol->addWidget(recentCard);
+
+    // 5. Thanh kích hoạt 3 Kịch bản Demo nhanh
+    leftCol->addWidget(createBottomScenarioBar());
+
+    scrollArea->setWidget(leftContainer);
+    outer->addWidget(scrollArea, 1);
+    outer->addWidget(createRightPanel());
+    return page;
 }
 
-// =========================================================================
-// 3. TRANG DASHBOARD CHÍNH (TỔNG QUAN) - KHỚP 100% ẢNH MẪU
-// =========================================================================
-QWidget* MainWindow::createDashboardPage() {
-    auto *page = new QWidget();
-    auto *pageLayout = new QHBoxLayout(page);
-    pageLayout->setContentsMargins(14, 12, 14, 12);
-    pageLayout->setSpacing(14);
+QWidget* MainWindow::createBottomScenarioBar() {
+    auto* card = new QFrame(this);
+    card->setProperty("card", true);
+    auto* vl = new QVBoxLayout(card);
+    vl->setContentsMargins(14, 10, 14, 12);
+    vl->setSpacing(8);
 
-    // Cột trung tâm (Center Main Dashboard)
-    auto *centerPanel = new QWidget();
-    auto *centerLay = new QVBoxLayout(centerPanel);
-    centerLay->setContentsMargins(0, 0, 0, 0);
-    centerLay->setSpacing(10);
+    lblScenTitle_ = new QLabel(card);
+    lblScenTitle_->setProperty("role", "sectionTitle");
+    vl->addWidget(lblScenTitle_);
 
-    // Tiêu đề: "Trung tâm phát hiện gian lận" + "C++ Native Engine · Python ML"
-    auto *titleRow = new QHBoxLayout();
-    auto *headBox = new QWidget();
-    auto *hLay = new QVBoxLayout(headBox);
-    hLay->setContentsMargins(0, 0, 0, 0);
-    hLay->setSpacing(2);
+    auto* row = new QHBoxLayout();
+    row->setSpacing(10);
 
-    auto *lblTitle = new QLabel(I18n::instance().t(
-        QString::fromUtf8("Trung tâm phát hiện gian lận"),
-        "Fraud Detection Center"
-    ));
-    lblTitle->setStyleSheet("color: #FFFFFF; font-size: 17px; font-weight: bold;");
+    btnScen1_ = new QPushButton(card);
+    btnScen1_->setObjectName("btnScenarioNormal");
+    btnScen1_->setCursor(Qt::PointingHandCursor);
+    connect(btnScen1_, &QPushButton::clicked, this, [this]() { handleRunDemoScenario(1); });
 
-    auto *lblSub = new QLabel("C++ Native Engine · Python ML");
-    lblSub->setStyleSheet("color: #38BDF8; font-size: 12px; font-weight: 600;");
+    btnScen2_ = new QPushButton(card);
+    btnScen2_->setObjectName("btnScenarioVelocity");
+    btnScen2_->setCursor(Qt::PointingHandCursor);
+    connect(btnScen2_, &QPushButton::clicked, this, [this]() { handleRunDemoScenario(2); });
 
-    hLay->addWidget(lblTitle);
-    hLay->addWidget(lblSub);
-    titleRow->addWidget(headBox);
-    titleRow->addStretch();
+    btnScen3_ = new QPushButton(card);
+    btnScen3_->setObjectName("btnScenarioHighAmount");
+    btnScen3_->setCursor(Qt::PointingHandCursor);
+    connect(btnScen3_, &QPushButton::clicked, this, [this]() { handleRunDemoScenario(3); });
 
-    lblLastUpdated_ = new QLabel(I18n::instance().t(
-        QString::fromUtf8("Cập nhật: %1 🔄").arg(QDateTime::currentDateTime().toString("dd/MM/yyyy HH:mm")),
-        QString("Updated: %1 🔄").arg(QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm"))
-    ));
-    lblLastUpdated_->setStyleSheet("color: #64748B; font-size: 11px;");
-    titleRow->addWidget(lblLastUpdated_);
+    row->addWidget(btnScen1_, 1);
+    row->addWidget(btnScen2_, 1);
+    row->addWidget(btnScen3_, 1);
+    vl->addLayout(row);
+    return card;
+}
 
-    centerLay->addLayout(titleRow);
+// ============================================================================
+// RIGHT PANEL (340px): Cảnh báo ưu tiên, 4 Bộ luật đang bật, Trình dự báo ML
+// ============================================================================
+QWidget* MainWindow::createRightPanel() {
+    auto* scroll = new QScrollArea(this);
+    scroll->setWidgetResizable(true);
+    scroll->setFrameShape(QFrame::NoFrame);
+    scroll->setFixedWidth(342);
 
-    // Banner quy trình hoạt động của hệ thống (Onboarding Pipeline)
-    centerLay->addWidget(createWorkflowBanner());
+    auto* panel = new QWidget();
+    auto* layout = new QVBoxLayout(panel);
+    layout->setContentsMargins(0, 0, 2, 0);
+    layout->setSpacing(12);
 
-    // 1. Hàng 4 thẻ chỉ số KPI Summary
-    centerLay->addWidget(createKpiRow());
+    // 1. Cảnh báo ưu tiên
+    auto* alertsCard = new QFrame(panel);
+    alertsCard->setProperty("card", true);
+    auto* al = new QVBoxLayout(alertsCard);
+    al->setContentsMargins(14, 12, 14, 12);
+    al->setSpacing(8);
 
-    // 2. Hàng 2 biểu đồ (Trend Line Chart + Donut Decision Chart)
-    centerLay->addWidget(createChartsRow());
+    auto* aHead = new QHBoxLayout();
+    lblAlertsTitle_ = new QLabel(alertsCard);
+    lblAlertsTitle_->setProperty("role", "sectionTitle");
+    btnViewAllAlerts_ = new QPushButton(alertsCard);
+    btnViewAllAlerts_->setProperty("variant", "ghost");
+    btnViewAllAlerts_->setCursor(Qt::PointingHandCursor);
+    connect(btnViewAllAlerts_, &QPushButton::clicked, this, [this]() {
+        navRiskEngine_->setChecked(true);
+        mainStack_->setCurrentIndex(2);
+    });
+    aHead->addWidget(lblAlertsTitle_);
+    aHead->addStretch();
+    aHead->addWidget(btnViewAllAlerts_);
+    al->addLayout(aHead);
 
-    // 3. Bảng "Giao dịch gần đây"
-    centerLay->addWidget(createRecentTransactionsSection(), 1);
+    alertsListLayout_ = new QVBoxLayout();
+    alertsListLayout_->setSpacing(8);
+    al->addLayout(alertsListLayout_);
+    layout->addWidget(alertsCard);
 
-    // 4. Thanh kích hoạt nhanh 3 kịch bản Demo ở đáy màn hình
-    centerLay->addWidget(createBottomScenarioBar());
+    // 2. Bộ luật đang bật (Đúng 4 luật thực tế)
+    auto* rulesCard = new QFrame(panel);
+    rulesCard->setProperty("card", true);
+    auto* rl = new QVBoxLayout(rulesCard);
+    rl->setContentsMargins(14, 12, 14, 12);
+    rl->setSpacing(8);
 
-    pageLayout->addWidget(centerPanel, 1);
+    lblRulesTitle_ = new QLabel(rulesCard);
+    lblRulesTitle_->setProperty("role", "sectionTitle");
+    rl->addWidget(lblRulesTitle_);
 
-    // Cột bên phải: Cảnh báo ưu tiên, Bộ luật đang bật, Native ML Predictor
-    pageLayout->addWidget(createRightPanel());
+    ruleDescLabels_.clear();
+    for (const auto& rule : state_.rules) {
+        auto* rowFrame = new QFrame(rulesCard);
+        rowFrame->setProperty("subcard", true);
+        auto* rowL = new QHBoxLayout(rowFrame);
+        rowL->setContentsMargins(10, 8, 10, 8);
+        rowL->setSpacing(8);
+
+        auto* infoCol = new QVBoxLayout();
+        infoCol->setSpacing(2);
+        auto* lblName = new QLabel(rule.displayName, rowFrame);
+        lblName->setStyleSheet("color: #F1F5F9; font-weight: 700; font-size: 12px;");
+        auto* lblDesc = new QLabel(rule.descVi, rowFrame);
+        lblDesc->setProperty("role", "muted");
+        lblDesc->setWordWrap(true);
+        ruleDescLabels_.push_back(lblDesc);
+        infoCol->addWidget(lblName);
+        infoCol->addWidget(lblDesc);
+
+        auto* sw = new NeonToggleSwitch(rule.enabled, rowFrame);
+        const QString key = rule.ruleKey;
+        connect(sw, &QAbstractButton::toggled, this, [this, key](bool checked) {
+            handleRuleToggled(key, checked);
+        });
+
+        rowL->addLayout(infoCol, 1);
+        rowL->addWidget(sw, 0, Qt::AlignVCenter);
+        rl->addWidget(rowFrame);
+    }
+    layout->addWidget(rulesCard);
+
+    // 3. Trình dự báo ML (NativeMLPredictor)
+    auto* mlCard = new QFrame(panel);
+    mlCard->setProperty("card", true);
+    auto* mll = new QVBoxLayout(mlCard);
+    mll->setContentsMargins(14, 12, 14, 12);
+    mll->setSpacing(8);
+
+    lblMlPanelTitle_ = new QLabel(mlCard);
+    lblMlPanelTitle_->setProperty("role", "sectionTitle");
+    mll->addWidget(lblMlPanelTitle_);
+
+    lblMlLoadedBadge_ = new QLabel(mlCard);
+    lblMlLoadedBadge_->setProperty("badge", "approve");
+    mll->addWidget(lblMlLoadedBadge_, 0, Qt::AlignLeft);
+
+    auto* chipsGrid = new QGridLayout();
+    chipsGrid->setSpacing(6);
+    const QStringList tags = {"amount", "velocity", "distance", "device_risk"};
+    for (int i = 0; i < tags.size(); ++i) {
+        auto* chip = new QLabel(tags[i], mlCard);
+        chip->setProperty("badge", "feature");
+        chip->setAlignment(Qt::AlignCenter);
+        chipsGrid->addWidget(chip, i / 2, i % 2);
+    }
+    mll->addLayout(chipsGrid);
+
+    auto* formulaBox = new QFrame(mlCard);
+    formulaBox->setObjectName("formulaBox");
+    auto* fbl = new QVBoxLayout(formulaBox);
+    fbl->setContentsMargins(10, 8, 10, 8);
+    fbl->setSpacing(2);
+    auto* f1 = new QLabel("z = bias + Σ(w_i · x_i)", formulaBox);
+    f1->setProperty("role", "mono");
+    auto* f2 = new QLabel("P(fraud) = 1 / (1 + exp(-z))", formulaBox);
+    f2->setStyleSheet("color: #00FF9D; font-family: 'JetBrains Mono', Consolas; font-size: 11px;");
+    fbl->addWidget(f1);
+    fbl->addWidget(f2);
+    mll->addWidget(formulaBox);
+
+    layout->addWidget(mlCard);
+    layout->addStretch();
+
+    scroll->setWidget(panel);
+    return scroll;
+}
+
+// ============================================================================
+// PAGE 1: GIAO DỊCH, KHÁCH HÀNG & TÀI KHOẢN (CustomerDAL & AccountDAL)
+// ============================================================================
+QWidget* MainWindow::createTransactionManagementPage() {
+    auto* page = new QWidget(this);
+    auto* vl = new QVBoxLayout(page);
+    vl->setContentsMargins(18, 16, 18, 16);
+    vl->setSpacing(12);
+
+    lblP1Title_ = new QLabel(page);
+    lblP1Title_->setProperty("role", "pageTitle");
+    vl->addWidget(lblP1Title_);
+
+    auto* splitter = new QSplitter(Qt::Vertical, page);
+
+    // Khối trên: Khách hàng
+    auto* custCard = new QFrame(splitter);
+    custCard->setProperty("card", true);
+    auto* cl = new QVBoxLayout(custCard);
+    cl->setContentsMargins(14, 12, 14, 12);
+    cl->setSpacing(10);
+
+    auto* custBar = new QHBoxLayout();
+    lblP1CustHeader_ = new QLabel(custCard);
+    lblP1CustHeader_->setProperty("role", "sectionTitle");
+    custBar->addWidget(lblP1CustHeader_);
+    custBar->addStretch();
+
+    btnAddCust_ = new QPushButton(custCard);
+    btnAddCust_->setProperty("variant", "primary");
+    btnAddCust_->setCursor(Qt::PointingHandCursor);
+    connect(btnAddCust_, &QPushButton::clicked, this, &MainWindow::handleAddCustomer);
+
+    btnOpenAcct_ = new QPushButton(custCard);
+    btnOpenAcct_->setCursor(Qt::PointingHandCursor);
+    connect(btnOpenAcct_, &QPushButton::clicked, this, &MainWindow::handleOpenAccount);
+
+    btnToggleKyc_ = new QPushButton(custCard);
+    btnToggleKyc_->setProperty("variant", "success");
+    btnToggleKyc_->setCursor(Qt::PointingHandCursor);
+    connect(btnToggleKyc_, &QPushButton::clicked, this, &MainWindow::handleToggleKyc);
+
+    btnChangeTier_ = new QPushButton(custCard);
+    btnChangeTier_->setProperty("variant", "warning");
+    btnChangeTier_->setCursor(Qt::PointingHandCursor);
+    connect(btnChangeTier_, &QPushButton::clicked, this, &MainWindow::handleChangeRiskTier);
+
+    custBar->addWidget(btnAddCust_);
+    custBar->addWidget(btnOpenAcct_);
+    custBar->addWidget(btnToggleKyc_);
+    custBar->addWidget(btnChangeTier_);
+    cl->addLayout(custBar);
+
+    tableCustomers_ = new QTableWidget(custCard);
+    configureNeonTable(tableCustomers_, {"ID", "Name", "Email", "Phone", "City", "Risk Tier", "KYC", "Accounts"});
+    connect(tableCustomers_, &QTableWidget::itemSelectionChanged, this, &MainWindow::handleCustomerSelected);
+    cl->addWidget(tableCustomers_, 1);
+
+    // Khối dưới: Tài khoản liên kết
+    auto* acctCard = new QFrame(splitter);
+    acctCard->setProperty("card", true);
+    auto* acl = new QVBoxLayout(acctCard);
+    acl->setContentsMargins(14, 12, 14, 12);
+    acl->setSpacing(10);
+
+    auto* acctBar = new QHBoxLayout();
+    lblP1AcctHeader_ = new QLabel(acctCard);
+    lblP1AcctHeader_->setProperty("role", "sectionTitle");
+    acctBar->addWidget(lblP1AcctHeader_);
+    acctBar->addStretch();
+
+    btnDeposit_ = new QPushButton(acctCard);
+    btnDeposit_->setProperty("variant", "success");
+    btnDeposit_->setCursor(Qt::PointingHandCursor);
+    connect(btnDeposit_, &QPushButton::clicked, this, &MainWindow::handleAccountDeposit);
+
+    btnWithdraw_ = new QPushButton(acctCard);
+    btnWithdraw_->setCursor(Qt::PointingHandCursor);
+    connect(btnWithdraw_, &QPushButton::clicked, this, &MainWindow::handleAccountWithdraw);
+
+    btnFreeze_ = new QPushButton(acctCard);
+    btnFreeze_->setProperty("variant", "danger");
+    btnFreeze_->setCursor(Qt::PointingHandCursor);
+    connect(btnFreeze_, &QPushButton::clicked, this, &MainWindow::handleAccountFreeze);
+
+    btnUnfreeze_ = new QPushButton(acctCard);
+    btnUnfreeze_->setProperty("variant", "warning");
+    btnUnfreeze_->setCursor(Qt::PointingHandCursor);
+    connect(btnUnfreeze_, &QPushButton::clicked, this, &MainWindow::handleAccountUnfreeze);
+
+    acctBar->addWidget(btnDeposit_);
+    acctBar->addWidget(btnWithdraw_);
+    acctBar->addWidget(btnFreeze_);
+    acctBar->addWidget(btnUnfreeze_);
+    acl->addLayout(acctBar);
+
+    tableCustomerLinkedAccounts_ = new QTableWidget(acctCard);
+    configureNeonTable(tableCustomerLinkedAccounts_, {"Account ID", "Balance", "Currency", "Status"});
+    acl->addWidget(tableCustomerLinkedAccounts_, 1);
+
+    splitter->addWidget(custCard);
+    splitter->addWidget(acctCard);
+    splitter->setStretchFactor(0, 6);
+    splitter->setStretchFactor(1, 4);
+
+    vl->addWidget(splitter, 1);
+    return page;
+}
+
+// ============================================================================
+// PAGE 2: ĐỘNG CƠ RỦI RO & HÀNG ĐỢI ƯU TIÊN (PriorityQueue<RiskAssessment>)
+// ============================================================================
+QWidget* MainWindow::createRiskEnginePage() {
+    auto* page = new QWidget(this);
+    auto* vl = new QVBoxLayout(page);
+    vl->setContentsMargins(18, 16, 18, 16);
+    vl->setSpacing(12);
+
+    auto* topRow = new QHBoxLayout();
+    auto* titleCol = new QVBoxLayout();
+    titleCol->setSpacing(2);
+    lblP2Title_ = new QLabel(page);
+    lblP2Title_->setProperty("role", "pageTitle");
+    lblP2Sub_ = new QLabel(page);
+    lblP2Sub_->setProperty("role", "subtitle");
+    titleCol->addWidget(lblP2Title_);
+    titleCol->addWidget(lblP2Sub_);
+    topRow->addLayout(titleCol);
+
+    lblQueueCount_ = new QLabel("0", page);
+    lblQueueCount_->setProperty("badge", "review");
+    topRow->addWidget(lblQueueCount_, 0, Qt::AlignVCenter);
+    topRow->addStretch();
+
+    btnOverrideOk_ = new QPushButton(page);
+    btnOverrideOk_->setProperty("variant", "success");
+    btnOverrideOk_->setCursor(Qt::PointingHandCursor);
+    connect(btnOverrideOk_, &QPushButton::clicked, this, &MainWindow::handleReviewQueueApprove);
+
+    btnConfirmFraud_ = new QPushButton(page);
+    btnConfirmFraud_->setProperty("variant", "danger");
+    btnConfirmFraud_->setCursor(Qt::PointingHandCursor);
+    connect(btnConfirmFraud_, &QPushButton::clicked, this, &MainWindow::handleReviewQueueConfirmFraud);
+
+    btnRefreshQueue_ = new QPushButton(page);
+    btnRefreshQueue_->setCursor(Qt::PointingHandCursor);
+    connect(btnRefreshQueue_, &QPushButton::clicked, this, &MainWindow::refreshReviewQueueTable);
+
+    topRow->addWidget(btnOverrideOk_);
+    topRow->addWidget(btnConfirmFraud_);
+    topRow->addWidget(btnRefreshQueue_);
+    vl->addLayout(topRow);
+
+    auto* splitter = new QSplitter(Qt::Vertical, page);
+
+    auto* tableCard = new QFrame(splitter);
+    tableCard->setProperty("card", true);
+    auto* tl = new QVBoxLayout(tableCard);
+    tl->setContentsMargins(14, 12, 14, 12);
+    tableReviewQueue_ = new QTableWidget(tableCard);
+    configureNeonTable(tableReviewQueue_, {"TX ID", "Customer", "Amount", "Risk Score", "Reason", "Action"});
+    connect(tableReviewQueue_, &QTableWidget::itemSelectionChanged, this, &MainWindow::handleReviewRowSelected);
+    tl->addWidget(tableReviewQueue_);
+
+    auto* detailCard = new QFrame(splitter);
+    detailCard->setProperty("card", true);
+    auto* dl = new QVBoxLayout(detailCard);
+    dl->setContentsMargins(14, 12, 14, 12);
+    dl->setSpacing(6);
+    lblP2DetailTitle_ = new QLabel(detailCard);
+    lblP2DetailTitle_->setProperty("role", "sectionTitle");
+    txtReviewDetail_ = new QTextEdit(detailCard);
+    txtReviewDetail_->setObjectName("txtReviewDetail_");
+    txtReviewDetail_->setReadOnly(true);
+    dl->addWidget(lblP2DetailTitle_);
+    dl->addWidget(txtReviewDetail_);
+
+    splitter->addWidget(tableCard);
+    splitter->addWidget(detailCard);
+    splitter->setStretchFactor(0, 65);
+    splitter->setStretchFactor(1, 35);
+    vl->addWidget(splitter, 1);
 
     return page;
 }
 
-// =========================================================================
-// DASHBOARD: SYSTEM WORKFLOW PIPELINE (ONBOARDING)
-// =========================================================================
-QWidget* MainWindow::createWorkflowBanner() {
-    auto *banner = new QWidget();
-    banner->setObjectName("dashboardCard");
-    auto *lay = new QVBoxLayout(banner);
-    lay->setContentsMargins(14, 8, 14, 8);
-    lay->setSpacing(6);
+// ============================================================================
+// PAGE 3: QUẢN LÝ DANH SÁCH ĐEN (BlacklistRule & data/blacklist.txt)
+// ============================================================================
+QWidget* MainWindow::createBlacklistPage() {
+    auto* page = new QWidget(this);
+    auto* vl = new QVBoxLayout(page);
+    vl->setContentsMargins(18, 16, 18, 16);
+    vl->setSpacing(14);
 
-    auto *headRow = new QHBoxLayout();
-    auto *lblHead = new QLabel(I18n::instance().t(
-        QString::fromUtf8("⚡ QUY TRÌNH KIỂM SOÁT RỦI RO THỜI GIAN THỰC (3 BƯỚC)"),
-        "⚡ REAL-TIME FRAUD EVALUATION PIPELINE (3 STEPS)"
-    ));
-    lblHead->setStyleSheet("color: #38BDF8; font-size: 11px; font-weight: bold; letter-spacing: 0.5px;");
-    headRow->addWidget(lblHead);
-    headRow->addStretch();
-    lay->addLayout(headRow);
+    lblP3Title_ = new QLabel(page);
+    lblP3Title_->setProperty("role", "pageTitle");
+    lblP3Sub_ = new QLabel(page);
+    lblP3Sub_->setProperty("role", "subtitle");
+    vl->addWidget(lblP3Title_);
+    vl->addWidget(lblP3Sub_);
 
-    auto *stepsRow = new QHBoxLayout();
-    stepsRow->setSpacing(8);
+    // Form thêm mới
+    auto* formCard = new QFrame(page);
+    formCard->setProperty("card", true);
+    auto* fl = new QHBoxLayout(formCard);
+    fl->setContentsMargins(14, 12, 14, 12);
+    fl->setSpacing(10);
 
-    auto createStepBox = [](const QString& icon, const QString& stepNum, const QString& title, const QString& desc, const QString& bgBadgeColor) -> QWidget* {
-        auto *box = new QWidget();
-        box->setStyleSheet("background-color: #0B132B; border: 1px solid #1E2D5A; border-radius: 6px;");
-        auto *bLay = new QHBoxLayout(box);
-        bLay->setContentsMargins(8, 6, 8, 6);
-        bLay->setSpacing(8);
+    cmbBlacklistType_ = new QComboBox(formCard);
+    cmbBlacklistType_->setMinimumWidth(210);
+    txtBlacklistValue_ = new QLineEdit(formCard);
+    txtBlacklistValue_->setStyleSheet("font-family: 'JetBrains Mono', Consolas;");
+    btnAddBlacklist_ = new QPushButton(formCard);
+    btnAddBlacklist_->setProperty("variant", "danger");
+    btnAddBlacklist_->setCursor(Qt::PointingHandCursor);
+    connect(btnAddBlacklist_, &QPushButton::clicked, this, &MainWindow::handleAddBlacklistEntry);
+    connect(txtBlacklistValue_, &QLineEdit::returnPressed, this, &MainWindow::handleAddBlacklistEntry);
 
-        auto *lblIcon = new QLabel(icon);
-        lblIcon->setFixedSize(30, 30);
-        lblIcon->setAlignment(Qt::AlignCenter);
-        lblIcon->setStyleSheet(QString("background-color: %1; color: white; border-radius: 6px; font-size: 14px;").arg(bgBadgeColor));
+    fl->addWidget(cmbBlacklistType_);
+    fl->addWidget(txtBlacklistValue_, 1);
+    fl->addWidget(btnAddBlacklist_);
+    vl->addWidget(formCard);
 
-        auto *txtBox = new QWidget();
-        auto *tLay = new QVBoxLayout(txtBox);
-        tLay->setContentsMargins(0, 0, 0, 0);
-        tLay->setSpacing(1);
+    // 2 Bảng song song: IP Address & Card Number
+    auto* tablesRow = new QHBoxLayout();
+    tablesRow->setSpacing(14);
 
-        auto *lblTitle = new QLabel(QString("<span style='color:#38BDF8; font-size:11px; font-weight:600;'>%1</span> <b style='color:#FFFFFF; font-size:12px;'>%2</b>").arg(stepNum, title));
-        auto *lblDesc = new QLabel(desc);
-        lblDesc->setStyleSheet("color: #94A3B8; font-size: 11px;");
+    auto* ipCard = new QFrame(page);
+    ipCard->setProperty("card", true);
+    auto* ipl = new QVBoxLayout(ipCard);
+    ipl->setContentsMargins(14, 12, 14, 12);
+    ipl->setSpacing(8);
+    lblBlIpHeader_ = new QLabel(ipCard);
+    lblBlIpHeader_->setProperty("role", "sectionTitle");
+    tableBlacklistIp_ = new QTableWidget(ipCard);
+    configureNeonTable(tableBlacklistIp_, {"IP Address", "Status"});
+    ipl->addWidget(lblBlIpHeader_);
+    ipl->addWidget(tableBlacklistIp_, 1);
 
-        tLay->addWidget(lblTitle);
-        tLay->addWidget(lblDesc);
+    auto* cardPanel = new QFrame(page);
+    cardPanel->setProperty("card", true);
+    auto* cpl = new QVBoxLayout(cardPanel);
+    cpl->setContentsMargins(14, 12, 14, 12);
+    cpl->setSpacing(8);
+    lblBlCardHeader_ = new QLabel(cardPanel);
+    lblBlCardHeader_->setProperty("role", "sectionTitle");
+    tableBlacklistCard_ = new QTableWidget(cardPanel);
+    configureNeonTable(tableBlacklistCard_, {"Card Number", "Status"});
+    cpl->addWidget(lblBlCardHeader_);
+    cpl->addWidget(tableBlacklistCard_, 1);
 
-        bLay->addWidget(lblIcon);
-        bLay->addWidget(txtBox, 1);
-        return box;
+    tablesRow->addWidget(ipCard, 1);
+    tablesRow->addWidget(cardPanel, 1);
+    vl->addLayout(tablesRow, 1);
+
+    return page;
+}
+
+// ============================================================================
+// PAGE 4: MÔ HÌNH HỌC MÁY & DỮ LIỆU (NativeMLPredictor)
+// ============================================================================
+QWidget* MainWindow::createMlDatasetPage() {
+    auto* page = new QWidget(this);
+    auto* vl = new QVBoxLayout(page);
+    vl->setContentsMargins(18, 16, 18, 16);
+    vl->setSpacing(14);
+
+    lblP4Title_ = new QLabel(page);
+    lblP4Title_->setProperty("role", "pageTitle");
+    lblP4Sub_ = new QLabel(page);
+    lblP4Sub_->setProperty("role", "subtitle");
+    lblP4Sub_->setWordWrap(true);
+    vl->addWidget(lblP4Title_);
+    vl->addWidget(lblP4Sub_);
+
+    // 3 Thẻ tổng quan mô hình
+    auto* statsRow = new QHBoxLayout();
+    statsRow->setSpacing(12);
+
+    auto makeMetric = [&](const QString& label, const QString& val, const QString& colorHex) -> QFrame* {
+        auto* c = new QFrame(page);
+        c->setProperty("card", true);
+        auto* l = new QVBoxLayout(c);
+        l->setContentsMargins(16, 14, 16, 14);
+        l->setSpacing(6);
+        auto* lt = new QLabel(label, c);
+        lt->setProperty("role", "subtitle");
+        auto* lv = new QLabel(val, c);
+        lv->setStyleSheet(QString("color: %1; font-family: 'JetBrains Mono', Consolas; font-size: 16px; font-weight: 800;").arg(colorHex));
+        l->addWidget(lt);
+        l->addWidget(lv);
+        return c;
     };
 
-    auto *step1 = createStepBox(
-        QString::fromUtf8("💳"),
-        I18n::instance().t(QString::fromUtf8("BƯỚC 1:"), "STEP 1:"),
-        I18n::instance().t(QString::fromUtf8("Tiếp nhận Giao dịch"), "Transaction Ingestion"),
-        I18n::instance().t(QString::fromUtf8("Thu thập Số thẻ, Số tiền, Vị trí, Thiết bị"), "Card No, Amount, Location & Device"),
-        "#0284C7"
-    );
+    statsRow->addWidget(makeMetric("Algorithm", "Logistic Regression (C++17)", NeonTheme::NEON_CYAN), 1);
+    statsRow->addWidget(makeMetric("Weights Source", state_.mlWeights.modelPath, NeonTheme::NEON_EMERALD), 1);
+    statsRow->addWidget(makeMetric("Feature Vector", "4 Core Features + Bias", NeonTheme::NEON_AMBER), 1);
+    vl->addLayout(statsRow);
 
-    auto *arrow1 = new QLabel("➔");
-    arrow1->setStyleSheet("color: #38BDF8; font-size: 14px; font-weight: bold;");
+    // Thẻ Công thức Sigmoid & Trọng số
+    auto* formulaCard = new QFrame(page);
+    formulaCard->setProperty("card", true);
+    auto* fl = new QVBoxLayout(formulaCard);
+    fl->setContentsMargins(16, 14, 16, 14);
+    fl->setSpacing(10);
 
-    auto *step2 = createStepBox(
-        QString::fromUtf8("🛡️"),
-        I18n::instance().t(QString::fromUtf8("BƯỚC 2:"), "STEP 2:"),
-        I18n::instance().t(QString::fromUtf8("Thẩm định Đa tầng"), "Dual-Engine Scoring"),
-        I18n::instance().t(QString::fromUtf8("Cửa sổ trượt 60s + Blacklist + Dự báo ML"), "60s Window Deque + Blacklist + ML Model"),
-        "#6366F1"
-    );
+    auto* lblFTitle = new QLabel("Sigmoid Inference & Risk Fusion Formula", formulaCard);
+    lblFTitle->setProperty("role", "sectionTitle");
+    fl->addWidget(lblFTitle);
 
-    auto *arrow2 = new QLabel("➔");
-    arrow2->setStyleSheet("color: #38BDF8; font-size: 14px; font-weight: bold;");
+    auto* fBox = new QFrame(formulaCard);
+    fBox->setObjectName("formulaBox");
+    auto* fbl = new QVBoxLayout(fBox);
+    fbl->setContentsMargins(14, 12, 14, 12);
+    fbl->setSpacing(6);
 
-    auto *step3 = createStepBox(
-        QString::fromUtf8("⚖️"),
-        I18n::instance().t(QString::fromUtf8("BƯỚC 3:"), "STEP 3:"),
-        I18n::instance().t(QString::fromUtf8("Ra Quyết định Tức thì"), "Instant Decision"),
-        I18n::instance().t(QString::fromUtf8("Duyệt (<30) | Rà soát (30-70) | Chặn (>70)"), "Approve (<30) | Review (30-70) | Block (>70)"),
-        "#10B981"
-    );
+    auto* eq1 = new QLabel(
+        QString("z = %1 + (%2 · amount) + (%3 · velocity_count) + (%4 · geo_distance_km) + (%5 · is_device_risk)")
+            .arg(state_.mlWeights.bias, 0, 'f', 2)
+            .arg(state_.mlWeights.wAmount, 0, 'f', 5)
+            .arg(state_.mlWeights.wVelocity, 0, 'f', 2)
+            .arg(state_.mlWeights.wDistance, 0, 'f', 5)
+            .arg(state_.mlWeights.wDeviceRisk, 0, 'f', 2),
+        fBox);
+    eq1->setProperty("role", "mono");
+    eq1->setWordWrap(true);
 
-    stepsRow->addWidget(step1, 1);
-    stepsRow->addWidget(arrow1);
-    stepsRow->addWidget(step2, 1);
-    stepsRow->addWidget(arrow2);
-    stepsRow->addWidget(step3, 1);
+    auto* eq2 = new QLabel("P(fraud) = 1 / (1 + exp(-z))    |    RiskScore = 0.5 · RuleScore + 0.4 · (P · 100) + 0.1 · ProfileScore", fBox);
+    eq2->setStyleSheet("color: #00FF9D; font-family: 'JetBrains Mono', Consolas; font-size: 12px; font-weight: 700;");
+    eq2->setWordWrap(true);
 
-    lay->addLayout(stepsRow);
-    return banner;
-}
+    fbl->addWidget(eq1);
+    fbl->addWidget(eq2);
+    fl->addWidget(fBox);
+    vl->addWidget(formulaCard);
 
-// =========================================================================
-// DASHBOARD: ROW 1 - 4 KPI METRIC CARDS
-// =========================================================================
-QWidget* MainWindow::createKpiRow() {
-    auto *row = new QWidget();
-    auto *lay = new QHBoxLayout(row);
-    lay->setContentsMargins(0, 0, 0, 0);
-    lay->setSpacing(10);
+    // 4 Đặc trưng thực tế từ FeatureExtractor
+    auto* featCard = new QFrame(page);
+    featCard->setProperty("card", true);
+    auto* fcl = new QVBoxLayout(featCard);
+    fcl->setContentsMargins(16, 14, 16, 14);
+    fcl->setSpacing(10);
 
-    lay->addWidget(createKpiCard(QString::fromUtf8("📄"), 
-                                I18n::instance().t(QString::fromUtf8("Giao dịch mẫu"), "Sample Transactions"), "5,000",
-                                "(demo)", "#0284C7", "#FFFFFF",
-                                {100, 110, 125, 115, 130, 140, 155, 170}, &sparkSample_));
+    auto* lblFeats = new QLabel("FeatureExtractor — 4 Active Input Features", featCard);
+    lblFeats->setProperty("role", "sectionTitle");
+    fcl->addWidget(lblFeats);
 
-    lay->addWidget(createKpiCard(QString::fromUtf8("✔️"), 
-                                I18n::instance().t(QString::fromUtf8("Được chấp nhận"), "Approved"), "4,612",
-                                "(demo)", "#10B981", "#FFFFFF",
-                                {90, 100, 120, 110, 125, 130, 145, 160}, &sparkApproved_));
-
-    lay->addWidget(createKpiCard(QString::fromUtf8("⚠️"), 
-                                I18n::instance().t(QString::fromUtf8("Cần rà soát"), "Under Review"), "276",
-                                "(demo)", "#F59E0B", "#FFFFFF",
-                                {15, 20, 18, 25, 22, 28, 24, 32}, &sparkReview_));
-
-    lay->addWidget(createKpiCard(QString::fromUtf8("🛡️"), 
-                                I18n::instance().t(QString::fromUtf8("Bị chặn"), "Blocked"), "112",
-                                "(demo)", "#EF4444", "#FFFFFF",
-                                {8, 12, 10, 14, 11, 15, 12, 18}, &sparkBlocked_));
-
-    return row;
-}
-
-QWidget* MainWindow::createKpiCard(const QString& iconText, const QString& title, const QString& value,
-                                  const QString& subText, const QString& iconBgColor, const QString& valColor,
-                                  const std::vector<double>& sparkData, SparklineWidget** outSpark) {
-    auto *card = new QWidget();
-    card->setObjectName("kpiCard");
-    card->setFixedHeight(86);
-    auto *lay = new QHBoxLayout(card);
-    lay->setContentsMargins(12, 10, 12, 10);
-    lay->setSpacing(10);
-
-    // Icon vuông bo tròn góc
-    auto *iconLbl = new QLabel(iconText);
-    iconLbl->setFixedSize(38, 38);
-    iconLbl->setAlignment(Qt::AlignCenter);
-    iconLbl->setStyleSheet(QString("background-color: %1; color: white; border-radius: 8px; font-size: 17px;").arg(iconBgColor));
-
-    auto *infoBox = new QWidget();
-    auto *iLay = new QVBoxLayout(infoBox);
-    iLay->setContentsMargins(0, 0, 0, 0);
-    iLay->setSpacing(1);
-
-    auto *lblTitle = new QLabel(title);
-    lblTitle->setStyleSheet("color: #94A3B8; font-size: 12px; font-weight: 600;");
-
-    auto *lblVal = new QLabel(value);
-    lblVal->setStyleSheet(QString("color: %1; font-size: 21px; font-weight: bold;").arg(valColor));
-
-    auto *lblSub = new QLabel(subText);
-    lblSub->setStyleSheet("color: #64748B; font-size: 11px;");
-
-    iLay->addWidget(lblTitle);
-    iLay->addWidget(lblVal);
-    iLay->addWidget(lblSub);
-
-    lay->addWidget(iconLbl);
-    lay->addWidget(infoBox);
-    lay->addStretch();
-
-    // Sparkline đồ thị tia ở góc phải thẻ
-    auto *spark = new SparklineWidget(sparkData, QColor(iconBgColor));
-    if (outSpark) *outSpark = spark;
-    lay->addWidget(spark);
-
-    // Lưu con trỏ label để cập nhật số liệu thời gian thực
-    if (title.contains(QString::fromUtf8("mẫu")) || title.contains("Sample")) lblKpiSample_ = lblVal;
-    else if (title.contains(QString::fromUtf8("nhận")) || title.contains("Approved")) lblKpiApproved_ = lblVal;
-    else if (title.contains(QString::fromUtf8("soát")) || title.contains("Review")) lblKpiReview_ = lblVal;
-    else if (title.contains(QString::fromUtf8("chặn")) || title.contains("Blocked")) lblKpiBlocked_ = lblVal;
-
-    return card;
-}
-
-// =========================================================================
-// DASHBOARD: ROW 2 - 2 CHARTS (TREND + DONUT)
-// =========================================================================
-QWidget* MainWindow::createChartsRow() {
-    auto *row = new QWidget();
-    auto *lay = new QHBoxLayout(row);
-    lay->setContentsMargins(0, 0, 0, 0);
-    lay->setSpacing(10);
-
-    // Biểu đồ 1: Giao dịch theo thời gian
-    auto *cardTrend = new QWidget();
-    cardTrend->setObjectName("dashboardCard");
-    auto *tLay = new QVBoxLayout(cardTrend);
-    tLay->setContentsMargins(12, 10, 12, 10);
-    tLay->setSpacing(6);
-
-    auto *headTrend = new QHBoxLayout();
-    auto *lblTrendTitle = new QLabel(I18n::instance().t(
-        QString::fromUtf8("📈 Giao dịch theo thời gian"),
-        "📈 Transactions Over Time"
-    ));
-    lblTrendTitle->setStyleSheet("color: #FFFFFF; font-size: 13px; font-weight: bold;");
-
-    auto *lblLegValid = new QLabel(I18n::instance().t(
-        QString::fromUtf8("● Hợp lệ"),
-        "● Valid"
-    ));
-    lblLegValid->setStyleSheet("color: #0284C7; font-size: 11px; font-weight: 600;");
-
-    auto *lblLegFraud = new QLabel(I18n::instance().t(
-        QString::fromUtf8("● Đáng ngờ"),
-        "● Suspicious"
-    ));
-    lblLegFraud->setStyleSheet("color: #EF4444; font-size: 11px; font-weight: 600;");
-
-    auto *cmbDays = new QComboBox();
-    cmbDays->setObjectName("filterDropdown");
-    cmbDays->addItem(I18n::instance().t(QString::fromUtf8("7 ngày qua"), "Last 7 days"));
-    cmbDays->addItem(I18n::instance().t(QString::fromUtf8("30 ngày qua"), "Last 30 days"));
-    cmbDays->setFixedWidth(95);
-    cmbDays->setFixedHeight(24);
-
-    headTrend->addWidget(lblTrendTitle);
-    headTrend->addSpacing(8);
-    headTrend->addWidget(lblLegValid);
-    headTrend->addSpacing(4);
-    headTrend->addWidget(lblLegFraud);
-    headTrend->addStretch();
-    headTrend->addWidget(cmbDays);
-
-    tLay->addLayout(headTrend);
-
-    trendChart_ = new TrendChartWidget();
-    tLay->addWidget(trendChart_);
-
-    lay->addWidget(cardTrend, 6);
-
-    // Biểu đồ 2: Phân bố quyết định (Donut Chart)
-    auto *cardDonut = new QWidget();
-    cardDonut->setObjectName("dashboardCard");
-    auto *dLay = new QVBoxLayout(cardDonut);
-    dLay->setContentsMargins(12, 10, 12, 10);
-    dLay->setSpacing(6);
-
-    auto *lblDonutTitle = new QLabel(I18n::instance().t(
-        QString::fromUtf8("⚙️ Phân bố quyết định"),
-        "⚙️ Decision Distribution"
-    ));
-    lblDonutTitle->setStyleSheet("color: #FFFFFF; font-size: 12px; font-weight: bold;");
-    dLay->addWidget(lblDonutTitle);
-
-    auto *donutContentLay = new QHBoxLayout();
-    donutChart_ = new DonutChartWidget();
-    donutChart_->setFixedSize(140, 140);
-    donutContentLay->addWidget(donutChart_);
-    donutContentLay->addSpacing(8);
-
-    // Legend bên phải Donut
-    auto *legBox = new QWidget();
-    auto *lLay = new QVBoxLayout(legBox);
-    lLay->setContentsMargins(0, 0, 0, 0);
-    lLay->setSpacing(6);
-    lLay->setAlignment(Qt::AlignVCenter);
-
-    auto createLegendItem = [](const QString& colorHex, const QString& title, const QString& pct, const QString& count) -> QLabel* {
-        auto *lbl = new QLabel();
-        lbl->setText(QString("<span style='color:%1; font-size: 12px;'>●</span> <span style='color:#FFFFFF; font-weight:bold; font-size: 11px;'>%2</span> &nbsp; <span style='color:#94A3B8; font-size: 10px;'>%3</span><br>&nbsp;&nbsp;&nbsp;<b style='color:#E2E8F0; font-size: 11px;'>%4</b>")
-                     .arg(colorHex, title, pct, count));
-        return lbl;
+    auto* grid = new QGridLayout();
+    grid->setSpacing(12);
+    struct FeatMeta { QString name; QString weight; QString desc; };
+    const QVector<FeatMeta> feats = {
+        {"amount",          QString("w = %1").arg(state_.mlWeights.wAmount, 0, 'f', 5),
+         "Giá trị giao dịch tính bằng USD. Giao dịch vượt ngưỡng lớn làm tăng mạnh log-odds gian lận."},
+        {"velocity_count",  QString("w = %1").arg(state_.mlWeights.wVelocity, 0, 'f', 2),
+         "Số lượng giao dịch trong cửa sổ trượt 60 giây (Deque sliding window)."},
+        {"geo_distance_km", QString("w = %1").arg(state_.mlWeights.wDistance, 0, 'f', 5),
+         "Khoảng cách địa lý tính theo công thức Haversine giữa vị trí hiện tại và lịch sử gần nhất."},
+        {"is_device_risk",  QString("w = %1").arg(state_.mlWeights.wDeviceRisk, 0, 'f', 2),
+         "Cờ nhị phân (0/1) đánh dấu máy ảo (is_virtual) hoặc thiết bị có dấu hiệu tấn công (is_hacker)."}
     };
 
-    lblLegendApproved_ = createLegendItem("#10B981", "APPROVE", "92.2%", "4,612");
-    lblLegendReview_ = createLegendItem("#F59E0B", "REVIEW", "5.5%", "276");
-    lblLegendBlocked_ = createLegendItem("#EF4444", "BLOCK", "2.2%", "112");
+    for (int i = 0; i < feats.size(); ++i) {
+        auto* fc = new QFrame(featCard);
+        fc->setProperty("subcard", true);
+        auto* l = new QVBoxLayout(fc);
+        l->setContentsMargins(12, 10, 12, 10);
+        l->setSpacing(4);
 
-    lLay->addWidget(lblLegendApproved_);
-    lLay->addWidget(lblLegendReview_);
-    lLay->addWidget(lblLegendBlocked_);
+        auto* top = new QHBoxLayout();
+        auto* n = new QLabel(feats[i].name, fc);
+        n->setProperty("badge", "feature");
+        auto* w = new QLabel(feats[i].weight, fc);
+        w->setProperty("role", "monoValue");
+        top->addWidget(n);
+        top->addStretch();
+        top->addWidget(w);
 
-    donutContentLay->addWidget(legBox);
-    donutContentLay->addStretch();
+        auto* d = new QLabel(feats[i].desc, fc);
+        d->setProperty("role", "subtitle");
+        d->setWordWrap(true);
 
-    dLay->addLayout(donutContentLay);
+        l->addLayout(top);
+        l->addWidget(d);
+        grid->addWidget(fc, i / 2, i % 2);
+    }
+    fcl->addLayout(grid);
+    vl->addWidget(featCard);
+    vl->addStretch();
 
-    lay->addWidget(cardDonut, 4);
-
-    return row;
+    return page;
 }
 
-// =========================================================================
-// DASHBOARD: ROW 3 - RECENT TRANSACTIONS TABLE
-// =========================================================================
-QWidget* MainWindow::createRecentTransactionsSection() {
-    auto *box = new QWidget();
-    box->setObjectName("dashboardCard");
-    auto *lay = new QVBoxLayout(box);
-    lay->setContentsMargins(12, 10, 12, 8);
-    lay->setSpacing(6);
+// ============================================================================
+// REFRESH & INTERACTION LOGIC
+// ============================================================================
+void MainWindow::refreshDashboardWidgets() {
+    lblKpiTotalVal_->setText(QString::number(state_.countTotalSample));
+    lblKpiApproveVal_->setText(QString::number(state_.countApproved));
+    lblKpiReviewVal_->setText(QString::number(state_.countReview));
+    lblKpiBlockVal_->setText(QString::number(state_.countBlocked));
 
-    auto *lblTitle = new QLabel(I18n::instance().t(
-        QString::fromUtf8("💳 Giao dịch gần đây"),
-        "💳 Recent Transactions"
-    ));
-    lblTitle->setStyleSheet("color: #FFFFFF; font-size: 12px; font-weight: bold;");
-    lay->addWidget(lblTitle);
+    donutChart_->setCounts(state_.countApproved, state_.countReview, state_.countBlocked);
 
-    tableRecent_ = new QTableWidget();
-    tableRecent_->setObjectName("recentTransactionsTable");
-    tableRecent_->setColumnCount(9);
-    tableRecent_->setHorizontalHeaderLabels(I18n::instance().isVietnamese() ? QStringList({
-        "#", QString::fromUtf8("Mã giao dịch"), QString::fromUtf8("Thời gian"),
-        QString::fromUtf8("Số tiền"), QString::fromUtf8("Tần suất (60s)"), QString::fromUtf8("Rủi ro thiết bị"),
-        QString::fromUtf8("Xác suất ML"), QString::fromUtf8("Điểm rủi ro"), QString::fromUtf8("Quyết định")
-    }) : QStringList({
-        "#", "Txn ID", "Timestamp",
-        "Amount", "Velocity (60s)", "Device Risk",
-        "ML Probability", "Risk Score", "Decision"
-    }));
+    const double total = std::max(1, state_.countApproved + state_.countReview + state_.countBlocked);
+    lblLegendApprove_->setText(QString("● APPROVE  %1 (%2%)")
+                                   .arg(state_.countApproved)
+                                   .arg(100.0 * state_.countApproved / total, 0, 'f', 1));
+    lblLegendReview_->setText(QString("● REVIEW   %1 (%2%)")
+                                  .arg(state_.countReview)
+                                  .arg(100.0 * state_.countReview / total, 0, 'f', 1));
+    lblLegendBlock_->setText(QString("● BLOCK    %1 (%2%)")
+                                 .arg(state_.countBlocked)
+                                 .arg(100.0 * state_.countBlocked / total, 0, 'f', 1));
 
-    tableRecent_->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-    tableRecent_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::ResizeToContents);
-    tableRecent_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::ResizeToContents);
-    tableRecent_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    tableRecent_->setSelectionMode(QAbstractItemView::SingleSelection);
-    tableRecent_->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    tableRecent_->setAlternatingRowColors(true);
-    tableRecent_->verticalHeader()->setVisible(false);
-
-    connect(tableRecent_, &QTableWidget::cellClicked, this, &MainWindow::handleRecentTableClicked);
-
-    // Nạp sẵn 10 bản ghi chuẩn chỉnh đúng như trong ảnh người dùng tải lên
-    addTransactionToRecentTable("TXN-20260624-1001", "24/06/2026 14:20", 2500.0, "3/60s", "Low", 0.12, 18, "APPROVE");
-    addTransactionToRecentTable("TXN-20260624-1002", "24/06/2026 14:17", 320.0, "1/60s", "Low", 0.08, 12, "APPROVE");
-    addTransactionToRecentTable("TXN-20260624-1003", "24/06/2026 14:15", 8200.0, "2/60s", "Medium", 0.64, 72, "REVIEW");
-    addTransactionToRecentTable("TXN-20260624-1004", "24/06/2026 14:12", 150.0, "1/60s", "Low", 0.05, 8, "APPROVE");
-    addTransactionToRecentTable("TXN-20260624-1005", "24/06/2026 14:08", 1200.0, "5/60s", "High", 0.78, 86, "BLOCK");
-    addTransactionToRecentTable("TXN-20260624-1006", "24/06/2026 14:03", 680.0, "1/60s", "Medium", 0.42, 45, "REVIEW");
-    addTransactionToRecentTable("TXN-20260624-1007", "24/06/2026 13:58", 420.0, "2/60s", "Low", 0.15, 20, "APPROVE");
-    addTransactionToRecentTable("TXN-20260624-1008", "24/06/2026 13:52", 5600.0, "4/60s", "High", 0.71, 79, "BLOCK");
-    addTransactionToRecentTable("TXN-20260624-1009", "24/06/2026 13:47", 310.0, "1/60s", "Low", 0.09, 14, "APPROVE");
-    addTransactionToRecentTable("TXN-20260624-1010", "24/06/2026 13:40", 900.0, "3/60s", "Medium", 0.33, 38, "REVIEW");
-
-    lay->addWidget(tableRecent_);
-    return box;
+    bellBtn_->setText(QString("🔔 %1").arg(state_.priorityAlerts.size()));
+    handleDaysFilterChanged(cmbDays_->currentIndex());
 }
 
-void MainWindow::addTransactionToRecentTable(const QString& id, const QString& time, double amount,
-                                            const QString& velocity, const QString& deviceRisk,
-                                            double mlProb, int riskScore, const QString& decision,
-                                            bool insertAtTop) {
-    if (!tableRecent_) return;
-    int r = insertAtTop ? 0 : tableRecent_->rowCount();
-    tableRecent_->insertRow(r);
-
-    auto *numItem = new QTableWidgetItem(QString::number(r + 1));
-    numItem->setTextAlignment(Qt::AlignCenter);
-    numItem->setForeground(QColor("#64748B"));
-    tableRecent_->setItem(r, 0, numItem);
-
-    auto *idItem = new QTableWidgetItem(id);
-    idItem->setTextAlignment(Qt::AlignLeft | Qt::AlignVCenter);
-    idItem->setForeground(QColor("#38BDF8"));
-    tableRecent_->setItem(r, 1, idItem);
-
-    auto *timeItem = new QTableWidgetItem(time);
-    timeItem->setTextAlignment(Qt::AlignCenter);
-    timeItem->setForeground(QColor("#CBD5E1"));
-    tableRecent_->setItem(r, 2, timeItem);
-
-    auto *amtItem = new QTableWidgetItem(QString("$%1").arg(amount, 0, 'f', 0));
-    amtItem->setTextAlignment(Qt::AlignRight | Qt::AlignVCenter);
-    amtItem->setFont(QFont("Segoe UI", 9, QFont::Bold));
-    amtItem->setForeground(QColor("#FFFFFF"));
-    tableRecent_->setItem(r, 3, amtItem);
-
-    auto *velItem = new QTableWidgetItem(velocity);
-    velItem->setTextAlignment(Qt::AlignCenter);
-    velItem->setForeground(QColor("#94A3B8"));
-    tableRecent_->setItem(r, 4, velItem);
-
-    auto *devItem = new QTableWidgetItem(deviceRisk);
-    devItem->setTextAlignment(Qt::AlignCenter);
-    devItem->setFont(QFont("Segoe UI", 9, QFont::Bold));
-    if (deviceRisk == "Low") devItem->setForeground(QColor("#10B981"));
-    else if (deviceRisk == "Medium") devItem->setForeground(QColor("#F59E0B"));
-    else devItem->setForeground(QColor("#EF4444"));
-    tableRecent_->setItem(r, 5, devItem);
-
-    auto *mlItem = new QTableWidgetItem(QString::number(mlProb, 'f', 2));
-    mlItem->setTextAlignment(Qt::AlignCenter);
-    mlItem->setForeground(QColor("#CBD5E1"));
-    tableRecent_->setItem(r, 6, mlItem);
-
-    auto *scoreItem = new QTableWidgetItem(QString::number(riskScore));
-    scoreItem->setTextAlignment(Qt::AlignCenter);
-    scoreItem->setFont(QFont("Segoe UI", 9, QFont::Bold));
-    if (riskScore < 30) scoreItem->setForeground(QColor("#10B981"));
-    else if (riskScore < 70) scoreItem->setForeground(QColor("#F59E0B"));
-    else scoreItem->setForeground(QColor("#EF4444"));
-    tableRecent_->setItem(r, 7, scoreItem);
-
-    auto *decItem = new QTableWidgetItem(decision);
-    decItem->setTextAlignment(Qt::AlignCenter);
-    decItem->setFont(QFont("Segoe UI", 9, QFont::Bold));
-    if (decision == "APPROVE") {
-        decItem->setBackground(QColor("#064E3B"));
-        decItem->setForeground(QColor("#34D399"));
-    } else if (decision == "REVIEW") {
-        decItem->setBackground(QColor("#78350F"));
-        decItem->setForeground(QColor("#FCD34D"));
+void MainWindow::handleDaysFilterChanged(int index) {
+    const bool isVi = (I18n::instance().language() == Language::VIETNAMESE);
+    trendChart_->setLegendLabels(isVi ? "Hợp lệ" : "Valid", isVi ? "Đáng ngờ" : "Suspicious");
+    if (index == 1) {
+        trendChart_->setSeries(
+            {"W1", "W2", "W3", "W4", "Now"},
+            {1080, 1140, 1190, 1210, static_cast<double>(state_.countApproved / 4)},
+            {82, 96, 74, 88, static_cast<double>((state_.countReview + state_.countBlocked) / 4)}
+        );
     } else {
-        decItem->setBackground(QColor("#7F1D1D"));
-        decItem->setForeground(QColor("#F87171"));
-    }
-    tableRecent_->setItem(r, 8, decItem);
-
-    if (insertAtTop) {
-        for (int i = 0; i < tableRecent_->rowCount(); ++i) {
-            auto *it = tableRecent_->item(i, 0);
-            if (it) it->setText(QString::number(i + 1));
-        }
-        tableRecent_->selectRow(0);
-        tableRecent_->scrollToTop();
+        trendChart_->setSeries(
+            {"D-6", "D-5", "D-4", "D-3", "D-2", "D-1", "Today"},
+            {610, 645, 632, 680, 672, 695, 710 + (state_.countApproved - 4612) * 12.0},
+            {42, 51, 38, 60, 54, 49, 58 + (state_.countReview + state_.countBlocked - 388) * 14.0}
+        );
     }
 }
 
-void MainWindow::handleSearchFilter(const QString& text) {
-    QString filter = text.trimmed().toLower();
-    for (int r = 0; r < tableRecent_->rowCount(); ++r) {
-        bool match = false;
-        if (filter.isEmpty()) {
-            match = true;
-        } else {
-            for (int c = 0; c < tableRecent_->columnCount(); ++c) {
-                auto *item = tableRecent_->item(r, c);
-                if (item && item->text().toLower().contains(filter)) {
-                    match = true;
-                    break;
-                }
-            }
+void MainWindow::refreshRecentTable() {
+    const QString filter = txtSearch_->text().trimmed();
+    tableRecent_->setRowCount(0);
+
+    int idx = 1;
+    for (const auto& tx : state_.recentTransactions) {
+        const QString combined = QString("%1 %2 %3 %4 %5")
+                                     .arg(tx.txId, tx.customerName, tx.decision, tx.location)
+                                     .arg(tx.amount, 0, 'f', 2);
+        if (!filter.isEmpty() && !combined.contains(filter, Qt::CaseInsensitive)) {
+            continue;
         }
-        tableRecent_->setRowHidden(r, !match);
+
+        const int row = tableRecent_->rowCount();
+        tableRecent_->insertRow(row);
+        tableRecent_->setItem(row, 0, makeItem(QString::number(idx++), Qt::AlignCenter, QColor(NeonTheme::TEXT_MUTED), true));
+        tableRecent_->setItem(row, 1, makeItem(tx.txId, Qt::AlignVCenter | Qt::AlignLeft, QColor(NeonTheme::NEON_CYAN), true, true));
+        tableRecent_->setItem(row, 2, makeItem(tx.timestamp, Qt::AlignCenter, QColor(NeonTheme::TEXT_SECONDARY), true));
+        tableRecent_->setItem(row, 3, makeItem(QString("$%1").arg(tx.amount, 0, 'f', 2), Qt::AlignVCenter | Qt::AlignRight, QColor(NeonTheme::TEXT_PRIMARY), true, true));
+        tableRecent_->setItem(row, 4, makeItem(QString("%1 / 60s").arg(tx.velocity60s), Qt::AlignCenter,
+                                               tx.velocity60s >= 5 ? QColor(NeonTheme::NEON_CRIMSON) : QColor(NeonTheme::TEXT_PRIMARY), true));
+        tableRecent_->setItem(row, 5, makeItem(tx.deviceRisk ? "HIGH" : "LOW", Qt::AlignCenter,
+                                               tx.deviceRisk ? QColor(NeonTheme::NEON_CRIMSON) : QColor(NeonTheme::NEON_EMERALD), true, true));
+        tableRecent_->setItem(row, 6, makeItem(QString("%1%").arg(tx.mlProbability * 100.0, 0, 'f', 1), Qt::AlignCenter, QColor(NeonTheme::NEON_CYAN), true));
+        tableRecent_->setItem(row, 7, makeItem(QString::number(tx.riskScore, 'f', 1), Qt::AlignCenter, NeonTheme::decisionColor(tx.decision), true, true));
+        tableRecent_->setItem(row, 8, makeItem(tx.decision, Qt::AlignCenter, NeonTheme::decisionColor(tx.decision), true, true));
     }
 }
 
-void MainWindow::handleRecentTableClicked(int row, int /*col*/) {
+void MainWindow::refreshPriorityAlerts() {
+    clearLayout(alertsListLayout_);
+    const int limit = std::min(3, static_cast<int>(state_.priorityAlerts.size()));
+    for (int i = 0; i < limit; ++i) {
+        const auto& a = state_.priorityAlerts[i];
+        auto* card = new QFrame();
+        card->setProperty("alertSeverity", a.severity);
+        auto* vl = new QVBoxLayout(card);
+        vl->setContentsMargins(10, 8, 10, 8);
+        vl->setSpacing(4);
+
+        auto* top = new QHBoxLayout();
+        auto* idLbl = new QLabel(a.alertId, card);
+        idLbl->setProperty("role", "mono");
+        auto* ruleBadge = new QLabel(a.ruleName, card);
+        ruleBadge->setProperty("badge", a.severity == "critical" ? "block" : "review");
+        auto* timeLbl = new QLabel(a.timeStr, card);
+        timeLbl->setProperty("role", "muted");
+        top->addWidget(idLbl);
+        top->addWidget(ruleBadge);
+        top->addStretch();
+        top->addWidget(timeLbl);
+
+        auto* mid = new QHBoxLayout();
+        auto* titleLbl = new QLabel(a.title, card);
+        titleLbl->setStyleSheet("color: #F8FAFC; font-weight: 700; font-size: 12px;");
+        auto* scoreLbl = new QLabel(QString::number(a.score, 'f', 1), card);
+        scoreLbl->setStyleSheet(QString("color: %1; font-family: 'JetBrains Mono', Consolas; font-weight: 800;")
+                                    .arg(a.severity == "critical" ? NeonTheme::NEON_CRIMSON : NeonTheme::NEON_AMBER));
+        mid->addWidget(titleLbl, 1);
+        mid->addWidget(scoreLbl);
+
+        auto* detLbl = new QLabel(a.details, card);
+        detLbl->setProperty("role", "muted");
+        detLbl->setWordWrap(true);
+
+        vl->addLayout(top);
+        vl->addLayout(mid);
+        vl->addWidget(detLbl);
+        alertsListLayout_->addWidget(card);
+    }
+}
+
+void MainWindow::handleSearchChanged(const QString&) {
+    refreshRecentTable();
+}
+
+void MainWindow::handleRecentTableClicked(int row, int) {
     if (row < 0 || row >= tableRecent_->rowCount()) return;
-    QString txId = tableRecent_->item(row, 1)->text();
-    QString amt = tableRecent_->item(row, 3)->text();
-    QString dec = tableRecent_->item(row, 8)->text();
-    QString score = tableRecent_->item(row, 7)->text();
-
-    QMessageBox::information(this, QString::fromUtf8("Chi Tiết Giao Dịch"),
-                             QString::fromUtf8("Mã giao dịch: %1\nSố tiền: %2\nĐiểm rủi ro: %3 / 100\nQuyết định xử lý: %4")
-                             .arg(txId, amt, score, dec));
-}
-
-// =========================================================================
-// DASHBOARD: ROW 4 - BOTTOM DEMO SCENARIO ACTION CARDS
-// =========================================================================
-QWidget* MainWindow::createBottomScenarioBar() {
-    auto *bar = new QWidget();
-    bar->setObjectName("dashboardCard");
-    auto *lay = new QVBoxLayout(bar);
-    lay->setContentsMargins(12, 10, 12, 10);
-    lay->setSpacing(6);
-
-    auto *lblTitle = new QLabel(I18n::instance().t(
-        QString::fromUtf8("▶ Demo kịch bản"),
-        "▶ Demo Scenarios"
-    ));
-    lblTitle->setStyleSheet("color: #FFFFFF; font-size: 12px; font-weight: bold;");
-    lay->addWidget(lblTitle);
-
-    auto *cardsLay = new QHBoxLayout();
-    cardsLay->setSpacing(10);
-
-    // Kịch bản 1: Giao dịch bình thường
-    auto *card1 = new QWidget();
-    card1->setObjectName("scenarioActionCard");
-    auto *c1Lay = new QHBoxLayout(card1);
-    c1Lay->setContentsMargins(10, 8, 10, 8);
-    c1Lay->setSpacing(10);
-
-    auto *icon1 = new QLabel(QString::fromUtf8("✔️"));
-    icon1->setFixedSize(30, 30);
-    icon1->setAlignment(Qt::AlignCenter);
-    icon1->setStyleSheet("background-color: #064E3B; color: #34D399; border-radius: 15px; font-size: 14px;");
-
-    auto *info1 = new QWidget();
-    auto *i1Lay = new QVBoxLayout(info1);
-    i1Lay->setContentsMargins(0, 0, 0, 0);
-    i1Lay->setSpacing(2);
-    auto *t1 = new QLabel(I18n::instance().t(
-        QString::fromUtf8("Giao dịch bình thường"),
-        "Normal Transaction"
-    ));
-    t1->setStyleSheet("color: #FFFFFF; font-size: 12px; font-weight: bold;");
-    auto *d1 = new QLabel(I18n::instance().t(
-        QString::fromUtf8("Thanh toán tại cửa hàng, thiết bị quen thuộc, số tiền hợp lý"),
-        "Trusted device, standard amount at local store"
-    ));
-    d1->setStyleSheet("color: #94A3B8; font-size: 11px;");
-    i1Lay->addWidget(t1);
-    i1Lay->addWidget(d1);
-
-    auto *btnApprove = new QPushButton(QString::fromUtf8("→ APPROVE"));
-    btnApprove->setObjectName("btnScenarioApprove");
-    btnApprove->setCursor(Qt::PointingHandCursor);
-    btnApprove->setFixedHeight(32);
-    btnApprove->setStyleSheet("background-color: #064E3B; color: #34D399; font-weight: bold; border-radius: 6px; padding: 4px 14px; border: 1px solid #059669; font-size: 12px;");
-    connect(btnApprove, &QPushButton::clicked, this, &MainWindow::handleTriggerNormalScenario);
-
-    c1Lay->addWidget(icon1);
-    c1Lay->addWidget(info1, 1);
-    c1Lay->addWidget(btnApprove);
-    cardsLay->addWidget(card1);
-
-    // Kịch bản 2: Quẹt thẻ liên tục
-    auto *card2 = new QWidget();
-    card2->setObjectName("scenarioActionCard");
-    auto *c2Lay = new QHBoxLayout(card2);
-    c2Lay->setContentsMargins(10, 8, 10, 8);
-    c2Lay->setSpacing(10);
-
-    auto *icon2 = new QLabel(QString::fromUtf8("🛡️"));
-    icon2->setFixedSize(30, 30);
-    icon2->setAlignment(Qt::AlignCenter);
-    icon2->setStyleSheet("background-color: #7F1D1D; color: #F87171; border-radius: 15px; font-size: 14px;");
-
-    auto *info2 = new QWidget();
-    auto *i2Lay = new QVBoxLayout(info2);
-    i2Lay->setContentsMargins(0, 0, 0, 0);
-    i2Lay->setSpacing(2);
-    auto *t2 = new QLabel(I18n::instance().t(
-        QString::fromUtf8("Quẹt thẻ liên tục"),
-        "Velocity Burst Attack"
-    ));
-    t2->setStyleSheet("color: #FFFFFF; font-size: 12px; font-weight: bold;");
-    auto *d2 = new QLabel(I18n::instance().t(
-        QString::fromUtf8("Nhiều giao dịch trong 60 giây cùng thẻ"),
-        "Multiple transactions within 60s window from same card"
-    ));
-    d2->setStyleSheet("color: #94A3B8; font-size: 11px;");
-    i2Lay->addWidget(t2);
-    i2Lay->addWidget(d2);
-
-    auto *btnBlock = new QPushButton(QString::fromUtf8("→ BLOCK"));
-    btnBlock->setObjectName("btnScenarioBlock");
-    btnBlock->setCursor(Qt::PointingHandCursor);
-    btnBlock->setFixedHeight(32);
-    btnBlock->setStyleSheet("background-color: #7F1D1D; color: #F87171; font-weight: bold; border-radius: 6px; padding: 4px 14px; border: 1px solid #DC2626; font-size: 12px;");
-    connect(btnBlock, &QPushButton::clicked, this, &MainWindow::handleTriggerVelocityScenario);
-
-    c2Lay->addWidget(icon2);
-    c2Lay->addWidget(info2, 1);
-    c2Lay->addWidget(btnBlock);
-    cardsLay->addWidget(card2);
-
-    // Kịch bản 3: Số tiền lớn + IP lạ
-    auto *card3 = new QWidget();
-    card3->setObjectName("scenarioActionCard");
-    auto *c3Lay = new QHBoxLayout(card3);
-    c3Lay->setContentsMargins(10, 8, 10, 8);
-    c3Lay->setSpacing(10);
-
-    auto *icon3 = new QLabel(QString::fromUtf8("⚠️"));
-    icon3->setFixedSize(30, 30);
-    icon3->setAlignment(Qt::AlignCenter);
-    icon3->setStyleSheet("background-color: #78350F; color: #FCD34D; border-radius: 15px; font-size: 14px;");
-
-    auto *info3 = new QWidget();
-    auto *i3Lay = new QVBoxLayout(info3);
-    i3Lay->setContentsMargins(0, 0, 0, 0);
-    i3Lay->setSpacing(2);
-    auto *t3 = new QLabel(I18n::instance().t(
-        QString::fromUtf8("Số tiền lớn & IP lạ"),
-        "High Amount & Unusual IP"
-    ));
-    t3->setStyleSheet("color: #FFFFFF; font-size: 12px; font-weight: bold;");
-    auto *d3 = new QLabel(I18n::instance().t(
-        QString::fromUtf8("Giao dịch giá trị cao từ vị trí không quen thuộc"),
-        "High-value transaction from unfamiliar location"
-    ));
-    d3->setStyleSheet("color: #94A3B8; font-size: 11px;");
-    i3Lay->addWidget(t3);
-    i3Lay->addWidget(d3);
-
-    auto *btnReview = new QPushButton(QString::fromUtf8("→ REVIEW"));
-    btnReview->setObjectName("btnScenarioReview");
-    btnReview->setCursor(Qt::PointingHandCursor);
-    btnReview->setFixedHeight(32);
-    btnReview->setStyleSheet("background-color: #78350F; color: #FCD34D; font-weight: bold; border-radius: 6px; padding: 4px 14px; border: 1px solid #D97706; font-size: 12px;");
-    connect(btnReview, &QPushButton::clicked, this, &MainWindow::handleTriggerHighAmountScenario);
-
-    c3Lay->addWidget(icon3);
-    c3Lay->addWidget(info3, 1);
-    c3Lay->addWidget(btnReview);
-    cardsLay->addWidget(card3);
-
-    lay->addLayout(cardsLay);
-    return bar;
-}
-
-// =========================================================================
-// DASHBOARD: RIGHT PANEL (ALERTS, RULES, ML PREDICTOR)
-// =========================================================================
-QWidget* MainWindow::createRightPanel() {
-    auto *panel = new QWidget();
-    panel->setObjectName("rightPanel");
-    panel->setFixedWidth(280);
-
-    auto *lay = new QVBoxLayout(panel);
-    lay->setContentsMargins(0, 0, 0, 0);
-    lay->setSpacing(10);
-
-    // 1. CẢNH BÁO ƯU TIÊN (Priority Alerts)
-    auto *cardAlerts = new QWidget();
-    cardAlerts->setObjectName("dashboardCard");
-    auto *aLay = new QVBoxLayout(cardAlerts);
-    aLay->setContentsMargins(12, 10, 12, 10);
-    aLay->setSpacing(8);
-
-    auto *headAlert = new QHBoxLayout();
-    auto *lblAlertTitle = new QLabel(I18n::instance().t(
-        QString::fromUtf8("🚨 Cảnh báo ưu tiên"),
-        "🚨 Priority Alerts"
-    ));
-    lblAlertTitle->setStyleSheet("color: #FFFFFF; font-size: 12px; font-weight: bold;");
-    auto *btnViewAll = new QPushButton(I18n::instance().t(
-        QString::fromUtf8("Xem tất cả"),
-        "View All"
-    ));
-    btnViewAll->setCursor(Qt::PointingHandCursor);
-    btnViewAll->setStyleSheet("background: transparent; border: none; color: #38BDF8; font-size: 11px; font-weight: 600;");
-    connect(btnViewAll, &QPushButton::clicked, [this]() { handleNavButtonClicked(2); });
-
-    headAlert->addWidget(lblAlertTitle);
-    headAlert->addStretch();
-    headAlert->addWidget(btnViewAll);
-    aLay->addLayout(headAlert);
-
-    layAlertsContainer_ = new QVBoxLayout();
-    layAlertsContainer_->setSpacing(6);
-
-    layAlertsContainer_->addWidget(createPriorityAlertItem(
-        "#FA-20260624-0048", "VelocityRule", "14:20", 92,
-        I18n::instance().t(QString::fromUtf8("Phát hiện giao dịch lặp lại trong 60 giây"), "Rapid transaction burst detected in 60s"),
-        I18n::instance().t(QString::fromUtf8("Số tiền: $2,500 | Thẻ: ****1234"), "Amount: $2,500 | Card: ****1234"), true));
-
-    layAlertsContainer_->addWidget(createPriorityAlertItem(
-        "#FA-20260624-0047", "HighAmountRule", "13:45", 78,
-        I18n::instance().t(QString::fromUtf8("Giao dịch có số tiền bất thường"), "Anomalous transaction amount spike"),
-        I18n::instance().t(QString::fromUtf8("Số tiền: $8,200 | Vị trí: VN"), "Amount: $8,200 | Location: VN"), false));
-
-    layAlertsContainer_->addWidget(createPriorityAlertItem(
-        "#FA-20260624-0046", "BlacklistRule", "12:30", 96,
-        I18n::instance().t(QString::fromUtf8("Thẻ/IP có trong danh sách đen"), "Card or IP found in blacklisted registry"),
-        I18n::instance().t(QString::fromUtf8("Thẻ: ****9876 | IP: 185.199.23.17"), "Card: ****9876 | IP: 185.199.23.17"), true));
-
-    aLay->addLayout(layAlertsContainer_);
-    lay->addWidget(cardAlerts);
-
-    // 2. BỘ LUẬT ĐANG BẬT (Active Rules)
-    auto *cardRules = new QWidget();
-    cardRules->setObjectName("dashboardCard");
-    auto *rLay = new QVBoxLayout(cardRules);
-    rLay->setContentsMargins(12, 10, 12, 10);
-    rLay->setSpacing(6);
-
-    auto *headRule = new QHBoxLayout();
-    auto *lblRuleTitle = new QLabel(I18n::instance().t(
-        QString::fromUtf8("🛡️ Bộ luật đang bật"),
-        "🛡️ Active Rules"
-    ));
-    lblRuleTitle->setStyleSheet("color: #FFFFFF; font-size: 13px; font-weight: bold;");
-    auto *lblRuleCount = new QLabel(I18n::instance().t(
-        QString::fromUtf8("4 luật"),
-        "4 rules"
-    ));
-    lblRuleCount->setStyleSheet("color: #64748B; font-size: 11px; font-weight: 600;");
-    headRule->addWidget(lblRuleTitle);
-    headRule->addStretch();
-    headRule->addWidget(lblRuleCount);
-    rLay->addLayout(headRule);
-
-    rLay->addWidget(createRuleToggleItem("VelocityRule", I18n::instance().t(QString::fromUtf8("Phát hiện giao dịch lặp nhanh"), "Fast repetitive txns check"), true));
-    rLay->addWidget(createRuleToggleItem("HighAmountRule", I18n::instance().t(QString::fromUtf8("Phát hiện số tiền bất thường"), "High amount deviation check"), true));
-    rLay->addWidget(createRuleToggleItem("BlacklistRule", I18n::instance().t(QString::fromUtf8("Kiểm tra danh sách đen"), "Blacklist registry check"), true));
-    rLay->addWidget(createRuleToggleItem("DeviceRiskRule", I18n::instance().t(QString::fromUtf8("Phát hiện thiết bị rủi ro"), "Device fingerprint check"), true));
-
-    lay->addWidget(cardRules);
-
-    // 3. NATIVE ML PREDICTOR
-    auto *cardMl = new QWidget();
-    cardMl->setObjectName("dashboardCard");
-    auto *mlLay = new QVBoxLayout(cardMl);
-    mlLay->setContentsMargins(12, 10, 12, 10);
-    mlLay->setSpacing(8);
-
-    auto *lblMlTitle = new QLabel(I18n::instance().t(
-        QString::fromUtf8("🤖 Trình dự báo ML"),
-        "🤖 Native ML Predictor"
-    ));
-    lblMlTitle->setStyleSheet("color: #FFFFFF; font-size: 13px; font-weight: bold;");
-    mlLay->addWidget(lblMlTitle);
-
-    auto *badgeLoaded = new QLabel(QString::fromUtf8("✔️  model_weights.json loaded"));
-    badgeLoaded->setStyleSheet("background-color: #064E3B; color: #34D399; font-size: 11px; font-weight: bold; padding: 4px 8px; border-radius: 6px;");
-    badgeLoaded->setAlignment(Qt::AlignCenter);
-    mlLay->addWidget(badgeLoaded);
-
-    auto *lblFeatTitle = new QLabel(QString::fromUtf8("Đặc trưng sử dụng"));
-    lblFeatTitle->setStyleSheet("color: #94A3B8; font-size: 11px; font-weight: 600;");
-    mlLay->addWidget(lblFeatTitle);
-
-    // Feature tags pills
-    auto *featBox = new QWidget();
-    auto *fLay = new QHBoxLayout(featBox);
-    fLay->setContentsMargins(0, 0, 0, 0);
-    fLay->setSpacing(4);
-
-    auto createTag = [](const QString& name) -> QLabel* {
-        auto *lbl = new QLabel(name);
-        lbl->setStyleSheet("background-color: #131F3F; color: #38BDF8; font-size: 11px; padding: 2px 6px; border-radius: 4px; border: 1px solid #1E2D5A;");
-        return lbl;
-    };
-    fLay->addWidget(createTag("amount"));
-    fLay->addWidget(createTag("velocity"));
-    fLay->addWidget(createTag("distance"));
-    fLay->addWidget(createTag("device_risk"));
-    fLay->addStretch();
-    mlLay->addWidget(featBox);
-
-    auto *lblModelDesc = new QLabel(QString::fromUtf8("🐍 Logistic Regression (Python)\n   weights: model_weights.json"));
-    lblModelDesc->setStyleSheet("color: #64748B; font-size: 11px; font-family: Consolas, monospace;");
-    mlLay->addWidget(lblModelDesc);
-
-    lay->addWidget(cardMl);
-    lay->addStretch();
-
-    return panel;
-}
-
-QWidget* MainWindow::createPriorityAlertItem(const QString& alertId, const QString& ruleBadge,
-                                             const QString& timeStr, int score, const QString& title,
-                                             const QString& details, bool isCritical) {
-    auto *item = new QWidget();
-    item->setObjectName("alertCardItem");
-    auto *lay = new QHBoxLayout(item);
-    lay->setContentsMargins(8, 6, 8, 6);
-    lay->setSpacing(8);
-
-    auto *iconLbl = new QLabel(isCritical ? QString::fromUtf8("🛡️") : QString::fromUtf8("⚠️"));
-    iconLbl->setFixedSize(28, 28);
-    iconLbl->setAlignment(Qt::AlignCenter);
-    iconLbl->setStyleSheet(isCritical ?
-        "background-color: #7F1D1D; color: #F87171; border-radius: 14px; font-size: 13px;" :
-        "background-color: #78350F; color: #FCD34D; border-radius: 14px; font-size: 13px;");
-
-    auto *infoBox = new QWidget();
-    auto *iLay = new QVBoxLayout(infoBox);
-    iLay->setContentsMargins(0, 0, 0, 0);
-    iLay->setSpacing(2);
-
-    auto *topRow = new QHBoxLayout();
-    auto *lblId = new QLabel(alertId);
-    lblId->setStyleSheet("color: #FFFFFF; font-size: 11px; font-weight: bold;");
-
-    auto *lblRule = new QLabel(ruleBadge);
-    lblRule->setStyleSheet(isCritical ?
-        "background-color: #7F1D1D; color: #F87171; font-size: 10px; font-weight: 600; padding: 2px 6px; border-radius: 4px;" :
-        "background-color: #78350F; color: #FCD34D; font-size: 10px; font-weight: 600; padding: 2px 6px; border-radius: 4px;");
-
-    auto *lblTime = new QLabel(timeStr);
-    lblTime->setStyleSheet("color: #64748B; font-size: 10px;");
-
-    auto *lblScore = new QLabel(QString("Score: %1").arg(score));
-    lblScore->setStyleSheet(isCritical ? "color: #EF4444; font-size: 10px; font-weight: bold;" : "color: #F59E0B; font-size: 10px; font-weight: bold;");
-
-    topRow->addWidget(lblId);
-    topRow->addWidget(lblRule);
-    topRow->addStretch();
-    topRow->addWidget(lblTime);
-    topRow->addWidget(lblScore);
-    iLay->addLayout(topRow);
-
-    auto *lblTitle = new QLabel(title);
-    lblTitle->setStyleSheet("color: #E2E8F0; font-size: 12px; font-weight: 600;");
-    iLay->addWidget(lblTitle);
-
-    auto *lblDet = new QLabel(details);
-    lblDet->setStyleSheet("color: #64748B; font-size: 11px;");
-    iLay->addWidget(lblDet);
-
-    lay->addWidget(iconLbl);
-    lay->addWidget(infoBox, 1);
-
-    return item;
-}
-
-QWidget* MainWindow::createRuleToggleItem(const QString& ruleName, const QString& ruleDesc, bool initialChecked) {
-    auto *row = new QWidget();
-    auto *lay = new QHBoxLayout(row);
-    lay->setContentsMargins(0, 2, 0, 2);
-    lay->setSpacing(6);
-
-    auto *infoBox = new QWidget();
-    auto *iLay = new QVBoxLayout(infoBox);
-    iLay->setContentsMargins(0, 0, 0, 0);
-    iLay->setSpacing(0);
-
-    auto *lblName = new QLabel(ruleName);
-    lblName->setStyleSheet("color: #FFFFFF; font-size: 12px; font-weight: bold;");
-
-    auto *lblDesc = new QLabel(ruleDesc);
-    lblDesc->setStyleSheet("color: #94A3B8; font-size: 11px;");
-
-    iLay->addWidget(lblName);
-    iLay->addWidget(lblDesc);
-    lay->addWidget(infoBox, 1);
-
-    auto *toggleBtn = new QCheckBox();
-    toggleBtn->setChecked(initialChecked);
-    toggleBtn->setCursor(Qt::PointingHandCursor);
-    toggleBtn->setStyleSheet(R"(
-        QCheckBox::indicator {
-            width: 32px;
-            height: 18px;
-            border-radius: 9px;
-            background-color: #334155;
-        }
-        QCheckBox::indicator:checked {
-            background-color: #0284C7;
-        }
-    )");
-
-    connect(toggleBtn, &QCheckBox::toggled, [this, ruleName](bool checked) {
-        handleRuleToggled(ruleName, checked);
-    });
-
-    lay->addWidget(toggleBtn);
-    return row;
-}
-
-void MainWindow::handleRuleToggled(const QString& ruleName, bool checked) {
-    auto& rules = service_.getRiskEngine().getRules();
-    for (int i = 0; i < rules.size(); ++i) {
-        if (rules[i] && QString::fromStdString(rules[i]->getRuleName()) == ruleName) {
-            rules[i]->setEnabled(checked);
+    const QString txId = tableRecent_->item(row, 1)->text();
+    for (const auto& tx : state_.recentTransactions) {
+        if (tx.txId == txId) {
+            QMessageBox::information(
+                this,
+                QString("Transaction Inspection — %1").arg(tx.txId),
+                QString("Mã giao dịch: %1\n"
+                        "Khách hàng: %2 (%3)\n"
+                        "Vị trí: %4\n"
+                        "Số tiền: $%5 USD\n"
+                        "Tần suất (60s): %6 | Thiết bị rủi ro: %7\n"
+                        "Xác suất ML: %8%\n"
+                        "Điểm rủi ro tổng hợp: %9 / 100\n"
+                        "Quyết định: %10\n"
+                        "Lý do: %11")
+                    .arg(tx.txId, tx.customerName, tx.customerId, tx.location)
+                    .arg(tx.amount, 0, 'f', 2)
+                    .arg(tx.velocity60s)
+                    .arg(tx.deviceRisk ? "HIGH" : "LOW")
+                    .arg(tx.mlProbability * 100.0, 0, 'f', 2)
+                    .arg(tx.riskScore, 0, 'f', 1)
+                    .arg(tx.decision, tx.primaryReason));
             break;
         }
     }
 }
 
-// =========================================================================
-// INTERACTIVE SCENARIOS LOGIC
-// =========================================================================
+void MainWindow::handleRunDemoScenario(int scenarioId) {
+    const auto tx = state_.runDemoScenario(scenarioId);
+    sparkTotal_->appendValue(state_.countTotalSample);
+    sparkApprove_->appendValue(state_.countApproved);
+    sparkReview_->appendValue(state_.countReview);
+    sparkBlock_->appendValue(state_.countBlocked);
 
-void MainWindow::handleTriggerNormalScenario() {
-    ensureDemoEntities();
-    if (!alice_ || !accAlice_) {
-        QMessageBox::critical(this,
-            I18n::instance().t(QString::fromUtf8("Lỗi Kịch Bản"), "Scenario Error"),
-            I18n::instance().t(QString::fromUtf8("Không thể nạp dữ liệu khách hàng mẫu Alice!"),
-                               "Failed to load sample customer Alice!"));
-        return;
-    }
-
-    if (accAlice_->getBalance() < 100.0) {
-        accAlice_->setBalance(10000.0);
-    }
-
-    Transaction tx(("TXN-" + QDateTime::currentDateTime().toString("yyyyMMdd-hhmmss")).toStdString(),
-                    TransactionType::BUY, alice_->getCustomerId(), accAlice_->getAccountId(),
-                    45.0, "USD", Location("VN", "Da Nang", 16.0544, 108.2022),
-                    Device("DEV_ALICE", "113.161.45.10", false, false), "4111112233441234", mVinMart_);
-
-    auto res = service_.processTransaction(tx, *accAlice_, *alice_);
-    accountRepo_.update(*accAlice_);
-    accountRepo_.syncToDisk("data/accounts.txt");
-    transactionRepo_.add(tx);
-    transactionRepo_.syncToDisk("data/transactions.csv");
-
-    // Chèn dòng mới lên đầu bảng (insertAtTop = true)
-    addTransactionToRecentTable(QString::fromStdString(tx.getTransactionId()),
-                               QDateTime::currentDateTime().toString("dd/MM/yyyy HH:mm"),
-                               tx.getAmount(), "1/60s", "Low",
-                               res.assessment.getMlScore() / 100.0,
-                               static_cast<int>(res.assessment.getCombinedScore()), "APPROVE", true);
-
-    countTotalSample_++;
-    countApproved_++;
-    updateDashboardKpis();
-
-    if (lblLastUpdated_) {
-        lblLastUpdated_->setText(I18n::instance().t(
-            QString::fromUtf8("Cập nhật: %1 🔄").arg(QDateTime::currentDateTime().toString("dd/MM/yyyy HH:mm:ss")),
-            QString("Updated: %1 🔄").arg(QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm:ss"))
-        ));
-    }
-
-    QMessageBox::information(this,
-        I18n::instance().t(QString::fromUtf8("Kịch Bản 1: Bình Thường (APPROVE)"), "Scenario 1: Normal Transaction (APPROVE)"),
-        I18n::instance().t(
-            QString::fromUtf8("✔️ Giao dịch $45.00 của Alice Nguyen tại VinMart đã được hệ thống PHÊ DUYỆT (APPROVE) an toàn!\n\n"
-                              "• Mã GD: %1\n"
-                              "• Khách hàng: Alice Nguyen (CUST_ALICE)\n"
-                              "• Thiết bị: DEV_ALICE (Thiết bị tin cậy)\n"
-                              "• Điểm ML: %2%\n"
-                              "• Tổng điểm rủi ro: %3 / 100 (Thấp)\n"
-                              "• Quyết định: APPROVE (Phê duyệt)")
-                .arg(QString::fromStdString(tx.getTransactionId()))
-                .arg(res.assessment.getMlScore(), 0, 'f', 1)
-                .arg(static_cast<int>(res.assessment.getCombinedScore())),
-            QString("✔️ Transaction $45.00 for Alice Nguyen at VinMart was safely APPROVED!\n\n"
-                    "• Txn ID: %1\n"
-                    "• Customer: Alice Nguyen (CUST_ALICE)\n"
-                    "• Device: DEV_ALICE (Trusted Device)\n"
-                    "• ML Score: %2%\n"
-                    "• Total Risk Score: %3 / 100 (Low)\n"
-                    "• Decision: APPROVE")
-                .arg(QString::fromStdString(tx.getTransactionId()))
-                .arg(res.assessment.getMlScore(), 0, 'f', 1)
-                .arg(static_cast<int>(res.assessment.getCombinedScore()))
-        )
-    );
-}
-
-void MainWindow::handleTriggerVelocityScenario() {
-    ensureDemoEntities();
-    if (!bob_ || !accBob_) {
-        QMessageBox::critical(this,
-            I18n::instance().t(QString::fromUtf8("Lỗi Kịch Bản"), "Scenario Error"),
-            I18n::instance().t(QString::fromUtf8("Không thể nạp dữ liệu khách hàng mẫu Bob!"),
-                               "Failed to load sample customer Bob!"));
-        return;
-    }
-
-    if (accBob_->getBalance() < 5000.0) {
-        accBob_->setBalance(20000.0);
-    }
-
-    for (int i = 0; i < 3; ++i) {
-        Transaction txSpam("TXN-SPAM-" + std::to_string(rand() % 9000 + 1000),
-                           TransactionType::BUY, bob_->getCustomerId(), accBob_->getAccountId(),
-                           100.0, "USD", Location("VN", "Hanoi", 21.0285, 105.8542),
-                           Device("DEV_BOB", "14.232.208.50", false, false), "4000123456789010", mShopee_);
-        service_.processTransaction(txSpam, *accBob_, *bob_);
-    }
-
-    Transaction txAttack(("TXN-" + QDateTime::currentDateTime().toString("yyyyMMdd-hhmmss")).toStdString(),
-                         TransactionType::BUY, bob_->getCustomerId(), accBob_->getAccountId(),
-                         1200.0, "USD", Location("VN", "Hanoi", 21.0285, 105.8542),
-                         Device("DEV_BOB_SPAM", "14.232.208.50", true, false), "4000123456789010", mShopee_);
-
-    auto res = service_.processTransaction(txAttack, *accBob_, *bob_);
-    accountRepo_.update(*accBob_);
-    accountRepo_.syncToDisk("data/accounts.txt");
-    transactionRepo_.add(txAttack);
-    transactionRepo_.syncToDisk("data/transactions.csv");
-
-    addTransactionToRecentTable(QString::fromStdString(txAttack.getTransactionId()),
-                               QDateTime::currentDateTime().toString("dd/MM/yyyy HH:mm"),
-                               txAttack.getAmount(), "5/60s", "High",
-                               res.assessment.getMlScore() / 100.0,
-                               static_cast<int>(res.assessment.getCombinedScore()), "BLOCK", true);
-
-    // Thêm cảnh báo mới vào Right Panel
-    if (layAlertsContainer_) {
-        layAlertsContainer_->insertWidget(0, createPriorityAlertItem(
-            QString::fromStdString(txAttack.getTransactionId()), "VelocityRule",
-            QDateTime::currentDateTime().toString("HH:mm"),
-            static_cast<int>(res.assessment.getCombinedScore()),
-            I18n::instance().t(QString::fromUtf8("Quẹt thẻ dồn dập vượt ngưỡng 60s"), "Rapid card swipe burst in 60s"),
-            I18n::instance().t(QString::fromUtf8("Số tiền: $1,200 | Thẻ: ****9010"), "Amount: $1,200 | Card: ****9010"), true));
-    }
-
-    countTotalSample_++;
-    countBlocked_++;
-    updateDashboardKpis();
-
-    if (lblLastUpdated_) {
-        lblLastUpdated_->setText(I18n::instance().t(
-            QString::fromUtf8("Cập nhật: %1 🔄").arg(QDateTime::currentDateTime().toString("dd/MM/yyyy HH:mm:ss")),
-            QString("Updated: %1 🔄").arg(QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm:ss"))
-        ));
-    }
-
-    QMessageBox::warning(this,
-        I18n::instance().t(QString::fromUtf8("Kịch Bản 2: Tần Suất Cao (BLOCK)"), "Scenario 2: Velocity Burst Attack (BLOCK)"),
-        I18n::instance().t(
-            QString::fromUtf8("🛡️ Phát hiện hành vi quẹt thẻ dồn dập trong 60 giây! Hệ thống đã CHẶN (BLOCK) giao dịch để bảo vệ số dư tài khoản.\n\n"
-                              "• Mã GD: %1\n"
-                              "• Khách hàng: Bob Tran (CUST_BOB)\n"
-                              "• Tần suất: 5 giao dịch / 60s (Vượt ngưỡng Deque Sliding Window)\n"
-                              "• Luật kích hoạt: VelocityRule (+60 điểm)\n"
-                              "• Tổng điểm rủi ro: %2 / 100 (Nguy hiểm cao)\n"
-                              "• Quyết định: BLOCK (Từ chối & Cảnh báo tức thì)")
-                .arg(QString::fromStdString(txAttack.getTransactionId()))
-                .arg(static_cast<int>(res.assessment.getCombinedScore())),
-            QString("🛡️ Rapid transaction burst detected in 60s! The system BLOCKED the transaction to protect account balance.\n\n"
-                    "• Txn ID: %1\n"
-                    "• Customer: Bob Tran (CUST_BOB)\n"
-                    "• Velocity: 5 txns / 60s (Exceeded Deque Sliding Window)\n"
-                    "• Triggered Rule: VelocityRule (+60 pts)\n"
-                    "• Total Risk Score: %2 / 100 (Critical)\n"
-                    "• Decision: BLOCK (Declined & Instant Alert)")
-                .arg(QString::fromStdString(txAttack.getTransactionId()))
-                .arg(static_cast<int>(res.assessment.getCombinedScore()))
-        )
-    );
-}
-
-void MainWindow::handleTriggerHighAmountScenario() {
-    ensureDemoEntities();
-    if (!charlie_ || !accCharlie_) {
-        QMessageBox::critical(this,
-            I18n::instance().t(QString::fromUtf8("Lỗi Kịch Bản"), "Scenario Error"),
-            I18n::instance().t(QString::fromUtf8("Không thể nạp dữ liệu khách hàng mẫu Charlie!"),
-                               "Failed to load sample customer Charlie!"));
-        return;
-    }
-
-    if (accCharlie_->getBalance() < 15000.0) {
-        accCharlie_->setBalance(50000.0);
-    }
-
-    Transaction txHigh(("TXN-" + QDateTime::currentDateTime().toString("yyyyMMdd-hhmmss")).toStdString(),
-                       TransactionType::BUY, charlie_->getCustomerId(), accCharlie_->getAccountId(),
-                       8200.0, "USD", Location("FR", "Paris", 48.8566, 2.3522),
-                       Device("DEV_REMOTE", "198.51.100.44", false, false), "5105105105105100", mCasino_);
-
-    auto res = service_.processTransaction(txHigh, *accCharlie_, *charlie_);
-    accountRepo_.update(*accCharlie_);
-    accountRepo_.syncToDisk("data/accounts.txt");
-    transactionRepo_.add(txHigh);
-    transactionRepo_.syncToDisk("data/transactions.csv");
-
-    addTransactionToRecentTable(QString::fromStdString(txHigh.getTransactionId()),
-                               QDateTime::currentDateTime().toString("dd/MM/yyyy HH:mm"),
-                               txHigh.getAmount(), "2/60s", "Medium",
-                               res.assessment.getMlScore() / 100.0,
-                               static_cast<int>(res.assessment.getCombinedScore()), "REVIEW", true);
-
-    if (layAlertsContainer_) {
-        layAlertsContainer_->insertWidget(0, createPriorityAlertItem(
-            QString::fromStdString(txHigh.getTransactionId()), "HighAmountRule",
-            QDateTime::currentDateTime().toString("HH:mm"),
-            static_cast<int>(res.assessment.getCombinedScore()),
-            I18n::instance().t(QString::fromUtf8("Giao dịch giá trị lớn tại vị trí quốc tế lạ"), "High value txn at foreign location"),
-            I18n::instance().t(QString::fromUtf8("Số tiền: $8,200 | Paris, FR"), "Amount: $8,200 | Paris, FR"), false));
-    }
-
-    if (tableReviewQueue_) {
-        int rqRow = tableReviewQueue_->rowCount();
-        tableReviewQueue_->insertRow(rqRow);
-        tableReviewQueue_->setItem(rqRow, 0, new QTableWidgetItem(QString::fromStdString(txHigh.getTransactionId())));
-        tableReviewQueue_->setItem(rqRow, 1, new QTableWidgetItem("CUST_CHARLIE"));
-        tableReviewQueue_->setItem(rqRow, 2, new QTableWidgetItem(QString("$%1").arg(txHigh.getAmount(), 0, 'f', 2)));
-        tableReviewQueue_->setItem(rqRow, 3, new QTableWidgetItem(QString("%1 / 100").arg(static_cast<int>(res.assessment.getCombinedScore()))));
-        tableReviewQueue_->setItem(rqRow, 4, new QTableWidgetItem(I18n::instance().t(
-            QString::fromUtf8("Số tiền lớn bất thường + Vị trí Paris, FR"),
-            "High amount + Paris, FR location"
-        )));
-        tableReviewQueue_->setItem(rqRow, 5, new QTableWidgetItem(I18n::instance().t(
-            QString::fromUtf8("Yêu cầu xác thực OTP"),
-            "Request OTP Verification"
-        )));
-    }
-
-    countTotalSample_++;
-    countReview_++;
-    updateDashboardKpis();
-
-    if (lblLastUpdated_) {
-        lblLastUpdated_->setText(I18n::instance().t(
-            QString::fromUtf8("Cập nhật: %1 🔄").arg(QDateTime::currentDateTime().toString("dd/MM/yyyy HH:mm:ss")),
-            QString("Updated: %1 🔄").arg(QDateTime::currentDateTime().toString("yyyy-MM-dd HH:mm:ss"))
-        ));
-    }
-
-    QMessageBox::warning(this,
-        I18n::instance().t(QString::fromUtf8("Kịch Bản 3: Nghi Vấn (REVIEW)"), "Scenario 3: Suspicious Transaction (REVIEW)"),
-        I18n::instance().t(
-            QString::fromUtf8("⚠️ Giao dịch $8,200.00 từ Casino Paris có dấu hiệu bất thường. Hệ thống đã đưa vào HÀNG ĐỢI RỦI RO (REVIEW) để điều tra viên thẩm xét!\n\n"
-                              "• Mã GD: %1\n"
-                              "• Khách hàng: Charlie Le (CUST_CHARLIE)\n"
-                              "• Địa điểm: Paris, FR (Cách xa địa chỉ đăng ký)\n"
-                              "• Luật kích hoạt: HighAmountRule + LocationMismatchRule\n"
-                              "• Tổng điểm rủi ro: %2 / 100 (Mức độ nghi vấn)\n"
-                              "• Quyết định: REVIEW (Tự động đưa vào Max-Heap Review Queue)")
-                .arg(QString::fromStdString(txHigh.getTransactionId()))
-                .arg(static_cast<int>(res.assessment.getCombinedScore())),
-            QString("⚠️ Transaction $8,200.00 from Casino Paris flagged for unusual pattern. Queued into RISK REVIEW QUEUE for manual investigation!\n\n"
-                    "• Txn ID: %1\n"
-                    "• Customer: Charlie Le (CUST_CHARLIE)\n"
-                    "• Location: Paris, FR (Far from registered address)\n"
-                    "• Triggered Rules: HighAmountRule + LocationMismatchRule\n"
-                    "• Total Risk Score: %2 / 100 (Suspicious)\n"
-                    "• Decision: REVIEW (Pushed to Max-Heap Review Queue)")
-                .arg(QString::fromStdString(txHigh.getTransactionId()))
-                .arg(static_cast<int>(res.assessment.getCombinedScore()))
-        )
-    );
-}
-
-void MainWindow::updateDashboardKpis() {
-    if (lblKpiSample_) lblKpiSample_->setText(QString::number(countTotalSample_));
-    if (lblKpiApproved_) lblKpiApproved_->setText(QString::number(countApproved_));
-    if (lblKpiReview_) lblKpiReview_->setText(QString::number(countReview_));
-    if (lblKpiBlocked_) lblKpiBlocked_->setText(QString::number(countBlocked_));
-
-    if (donutChart_) {
-        donutChart_->setValues(countApproved_, countReview_, countBlocked_);
-    }
-
-    double pctApprove = (static_cast<double>(countApproved_) / countTotalSample_) * 100.0;
-    double pctReview = (static_cast<double>(countReview_) / countTotalSample_) * 100.0;
-    double pctBlock = (static_cast<double>(countBlocked_) / countTotalSample_) * 100.0;
-
-    if (lblLegendApproved_) {
-        lblLegendApproved_->setText(QString("<span style='color:#10B981; font-size: 12px;'>●</span> <span style='color:#FFFFFF; font-weight:bold; font-size: 11px;'>APPROVE</span> &nbsp; <span style='color:#94A3B8; font-size: 10px;'>%1%</span><br>&nbsp;&nbsp;&nbsp;<b style='color:#E2E8F0; font-size: 11px;'>%2</b>")
-                                   .arg(pctApprove, 0, 'f', 1).arg(countApproved_));
-    }
-    if (lblLegendReview_) {
-        lblLegendReview_->setText(QString("<span style='color:#F59E0B; font-size: 12px;'>●</span> <span style='color:#FFFFFF; font-weight:bold; font-size: 11px;'>REVIEW</span> &nbsp; <span style='color:#94A3B8; font-size: 10px;'>%1%</span><br>&nbsp;&nbsp;&nbsp;<b style='color:#E2E8F0; font-size: 11px;'>%2</b>")
-                                 .arg(pctReview, 0, 'f', 1).arg(countReview_));
-    }
-    if (lblLegendBlocked_) {
-        lblLegendBlocked_->setText(QString("<span style='color:#EF4444; font-size: 12px;'>●</span> <span style='color:#FFFFFF; font-weight:bold; font-size: 11px;'>BLOCK</span> &nbsp; <span style='color:#94A3B8; font-size: 10px;'>%1%</span><br>&nbsp;&nbsp;&nbsp;<b style='color:#E2E8F0; font-size: 11px;'>%2</b>")
-                                  .arg(pctBlock, 0, 'f', 1).arg(countBlocked_));
-    }
-
-    if (lblLastUpdated_) {
-        lblLastUpdated_->setText(QString::fromUtf8("Cập nhật lần cuối: %1 🔄").arg(QDateTime::currentDateTime().toString("dd/MM/yyyy HH:mm:ss")));
-    }
-}
-
-// =========================================================================
-// CÁC TRANG QUẢN TRỊ CHI TIẾT (SUB-MANAGEMENT PAGES)
-// =========================================================================
-
-QWidget* MainWindow::createTransactionManagementPage() {
-    auto *page = new QWidget();
-    auto *lay = new QVBoxLayout(page);
-    lay->setContentsMargins(16, 16, 16, 16);
-    lay->setSpacing(12);
-
-    auto *head = new QLabel(I18n::instance().t(
-        QString::fromUtf8("⇄ Quản Trị Giao Dịch & Khách Hàng"),
-        "⇄ Transaction & Customer Management"
-    ));
-    head->setStyleSheet("color: #FFFFFF; font-size: 16px; font-weight: bold;");
-    lay->addWidget(head);
-
-    // Bảng khách hàng
-    auto *grpCust = new QGroupBox(I18n::instance().t(
-        QString::fromUtf8("DANH SÁCH KHÁCH HÀNG"),
-        "CUSTOMER DIRECTORY"
-    ));
-    auto *cL = new QVBoxLayout(grpCust);
-    tableCustomers_ = new QTableWidget();
-    tableCustomers_->setColumnCount(8);
-    tableCustomers_->setHorizontalHeaderLabels(I18n::instance().isVietnamese() ? QStringList({
-        QString::fromUtf8("Mã KH"), QString::fromUtf8("Họ và Tên"), QString::fromUtf8("Email"),
-        QString::fromUtf8("Số ĐT"), QString::fromUtf8("Địa Chỉ"), QString::fromUtf8("Hạng Rủi Ro"),
-        QString::fromUtf8("Xác Thực KYC"), QString::fromUtf8("Số TK Liên Kết")
-    }) : QStringList({
-        "Customer ID", "Full Name", "Email",
-        "Phone", "Location", "Risk Tier",
-        "KYC Status", "Linked Accounts"
-    }));
-    tableCustomers_->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-    tableCustomers_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    tableCustomers_->setSelectionMode(QAbstractItemView::SingleSelection);
-    tableCustomers_->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    tableCustomers_->setAlternatingRowColors(true);
-    connect(tableCustomers_, &QTableWidget::itemSelectionChanged, this, &MainWindow::handleCustomerTableSelectionChanged);
-    cL->addWidget(tableCustomers_);
-    lay->addWidget(grpCust, 3);
-
-    // Bảng tài khoản liên kết
-    auto *grpAcc = new QGroupBox(I18n::instance().t(
-        QString::fromUtf8("TÀI KHOẢN NGÂN HÀNG LIÊN KẾT"),
-        "LINKED BANK ACCOUNTS"
-    ));
-    auto *aL = new QVBoxLayout(grpAcc);
-    lblSelectedCustomerDetail_ = new QLabel(I18n::instance().t(
-        QString::fromUtf8("Đang chọn khách hàng: Chưa chọn"),
-        "Selected Customer: None"
-    ));
-    lblSelectedCustomerDetail_->setStyleSheet("color: #38BDF8; font-weight: bold; font-size: 12px;");
-    aL->addWidget(lblSelectedCustomerDetail_);
-
-    tableCustomerLinkedAccounts_ = new QTableWidget();
-    tableCustomerLinkedAccounts_->setColumnCount(4);
-    tableCustomerLinkedAccounts_->setHorizontalHeaderLabels(I18n::instance().isVietnamese() ? QStringList({
-        QString::fromUtf8("Mã Tài Khoản"), QString::fromUtf8("Số Dư"), QString::fromUtf8("Tiền Tệ"), QString::fromUtf8("Trạng Thái")
-    }) : QStringList({
-        "Account ID", "Balance", "Currency", "Status"
-    }));
-    tableCustomerLinkedAccounts_->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-    tableCustomerLinkedAccounts_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    tableCustomerLinkedAccounts_->setSelectionMode(QAbstractItemView::SingleSelection);
-    tableCustomerLinkedAccounts_->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    tableCustomerLinkedAccounts_->setAlternatingRowColors(true);
-    connect(tableCustomerLinkedAccounts_, &QTableWidget::itemSelectionChanged, this, &MainWindow::handleAccountSelectionChanged);
-    aL->addWidget(tableCustomerLinkedAccounts_);
-
-    // Nút thao tác số dư & tài khoản
-    auto *accBtnRow = new QHBoxLayout();
-    btnDeposit_ = new QPushButton(I18n::instance().t(QString::fromUtf8("💰 Nạp Tiền"), "💰 Deposit"));
-    btnDeposit_->setStyleSheet("background-color: #0284C7; color: white; padding: 6px 14px; border-radius: 6px; font-weight: bold;");
-    connect(btnDeposit_, &QPushButton::clicked, this, &MainWindow::handleDeposit);
-
-    btnWithdraw_ = new QPushButton(I18n::instance().t(QString::fromUtf8("💸 Rút Tiền"), "💸 Withdraw"));
-    btnWithdraw_->setStyleSheet("background-color: #F59E0B; color: white; padding: 6px 14px; border-radius: 6px; font-weight: bold;");
-    connect(btnWithdraw_, &QPushButton::clicked, this, &MainWindow::handleWithdraw);
-
-    btnFreeze_ = new QPushButton(I18n::instance().t(QString::fromUtf8("❄️ Đóng Băng TK"), "❄️ Freeze"));
-    btnFreeze_->setStyleSheet("background-color: #EF4444; color: white; padding: 6px 14px; border-radius: 6px; font-weight: bold;");
-    connect(btnFreeze_, &QPushButton::clicked, this, &MainWindow::handleFreezeAccount);
-
-    btnUnfreeze_ = new QPushButton(I18n::instance().t(QString::fromUtf8("🔓 Mở Băng TK"), "🔓 Unfreeze"));
-    btnUnfreeze_->setStyleSheet("background-color: #10B981; color: white; padding: 6px 14px; border-radius: 6px; font-weight: bold;");
-    connect(btnUnfreeze_, &QPushButton::clicked, this, &MainWindow::handleUnfreezeAccount);
-
-    btnUpdateRiskTier_ = new QPushButton(I18n::instance().t(QString::fromUtf8("⭐ Đổi Hạng Rủi Ro"), "⭐ Change Tier"));
-    btnUpdateRiskTier_->setStyleSheet("background-color: #6366F1; color: white; padding: 6px 14px; border-radius: 6px; font-weight: bold;");
-    connect(btnUpdateRiskTier_, &QPushButton::clicked, this, &MainWindow::handleUpdateCustomerTier);
-
-    accBtnRow->addWidget(btnDeposit_);
-    accBtnRow->addWidget(btnWithdraw_);
-    accBtnRow->addWidget(btnFreeze_);
-    accBtnRow->addWidget(btnUnfreeze_);
-    accBtnRow->addWidget(btnUpdateRiskTier_);
-    accBtnRow->addStretch();
-    aL->addLayout(accBtnRow);
-
-    lay->addWidget(grpAcc, 2);
-
-    // Nút hành động
-    auto *btnRow = new QHBoxLayout();
-    btnAddNewCustomer_ = new QPushButton(I18n::instance().t(QString::fromUtf8("➕ Thêm Khách Hàng Mới"), "➕ Add New Customer"));
-    btnAddNewCustomer_->setStyleSheet("background-color: #0284C7; color: white; padding: 6px 14px; border-radius: 6px; font-weight: bold;");
-    connect(btnAddNewCustomer_, &QPushButton::clicked, this, &MainWindow::handleAddNewCustomer);
-
-    btnCreateSubAccount_ = new QPushButton(I18n::instance().t(QString::fromUtf8("🏦 Mở Tài Khoản Mới Cho Khách Hàng"), "🏦 Open New Account"));
-    btnCreateSubAccount_->setStyleSheet("background-color: #10B981; color: white; padding: 6px 14px; border-radius: 6px; font-weight: bold;");
-    connect(btnCreateSubAccount_, &QPushButton::clicked, this, &MainWindow::handleCreateAccountForCustomer);
-
-    btnToggleKyc_ = new QPushButton(I18n::instance().t(QString::fromUtf8("🔒 Bật / Tắt Xác Thực KYC"), "🔒 Toggle KYC Status"));
-    btnToggleKyc_->setStyleSheet("background-color: #334155; color: white; padding: 6px 14px; border-radius: 6px;");
-    connect(btnToggleKyc_, &QPushButton::clicked, this, &MainWindow::handleToggleCustomerKyc);
-
-    btnRow->addWidget(btnAddNewCustomer_);
-    btnRow->addWidget(btnCreateSubAccount_);
-    btnRow->addWidget(btnToggleKyc_);
-    btnRow->addStretch();
-    lay->addLayout(btnRow);
-
-    refreshCustomerTable();
-    return page;
-}
-
-QWidget* MainWindow::createRiskEnginePage() {
-    auto *page = new QWidget();
-    auto *lay = new QVBoxLayout(page);
-    lay->setContentsMargins(16, 16, 16, 16);
-    lay->setSpacing(12);
-
-    auto *head = new QLabel(I18n::instance().t(
-        QString::fromUtf8("🛡️ Động Cơ Rủi Ro & Hàng Đợi Ưu Tiên"),
-        "🛡️ Risk Engine & Priority Review Queue"
-    ));
-    head->setStyleSheet("color: #FFFFFF; font-size: 16px; font-weight: bold;");
-    lay->addWidget(head);
-
-    tableReviewQueue_ = new QTableWidget();
-    tableReviewQueue_->setColumnCount(6);
-    tableReviewQueue_->setHorizontalHeaderLabels(I18n::instance().isVietnamese() ? QStringList({
-        QString::fromUtf8("Mã GD"), QString::fromUtf8("Mã KH"), QString::fromUtf8("Số Tiền"),
-        QString::fromUtf8("Điểm Rủi Ro"), QString::fromUtf8("Lý Do Chính"), QString::fromUtf8("Hành Động Đề Xuất")
-    }) : QStringList({
-        "Txn ID", "Customer ID", "Amount",
-        "Risk Score", "Primary Reason", "Action"
-    }));
-    tableReviewQueue_->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-    tableReviewQueue_->setSelectionBehavior(QAbstractItemView::SelectRows);
-    tableReviewQueue_->setSelectionMode(QAbstractItemView::SingleSelection);
-    tableReviewQueue_->setEditTriggers(QAbstractItemView::NoEditTriggers);
-    tableReviewQueue_->setAlternatingRowColors(true);
-    lay->addWidget(tableReviewQueue_, 1);
-
-    auto *btnRow = new QHBoxLayout();
-    btnReviewApprove_ = new QPushButton(I18n::instance().t(
-        QString::fromUtf8("✅ Ghi Đè Phê Duyệt"),
-        "✅ Override Approve"
-    ));
-    btnReviewApprove_->setStyleSheet("background-color: #10B981; color: white; padding: 6px 14px; border-radius: 6px; font-weight: bold;");
-    connect(btnReviewApprove_, &QPushButton::clicked, this, &MainWindow::handleReviewQueueApprove);
-
-    btnReviewReject_ = new QPushButton(I18n::instance().t(
-        QString::fromUtf8("⛔ Khẳng Định Gian Lận & Đóng Băng"),
-        "⛔ Confirm Fraud & Freeze Account"
-    ));
-    btnReviewReject_->setStyleSheet("background-color: #EF4444; color: white; padding: 6px 14px; border-radius: 6px; font-weight: bold;");
-    connect(btnReviewReject_, &QPushButton::clicked, this, &MainWindow::handleReviewQueueConfirmFraud);
-
-    btnReviewRefresh_ = new QPushButton(I18n::instance().t(
-        QString::fromUtf8("🔄 Làm Mới Hàng Đợi"),
-        "🔄 Refresh Queue"
-    ));
-    btnReviewRefresh_->setStyleSheet("background-color: #334155; color: white; padding: 6px 14px; border-radius: 6px;");
-    connect(btnReviewRefresh_, &QPushButton::clicked, this, &MainWindow::refreshReviewQueueTable);
-
-    btnRow->addWidget(btnReviewApprove_);
-    btnRow->addWidget(btnReviewReject_);
-    btnRow->addWidget(btnReviewRefresh_);
-    btnRow->addStretch();
-    lay->addLayout(btnRow);
-
+    refreshDashboardWidgets();
+    refreshRecentTable();
+    refreshPriorityAlerts();
     refreshReviewQueueTable();
-    return page;
+
+    QMessageBox::information(
+        this,
+        "EPFD-RAS — Demo Scenario Result",
+        QString("Giao dịch %1 (%2 — $%3)\nĐiểm rủi ro: %4 / 100\nQuyết định: %5\nChi tiết: %6")
+            .arg(tx.txId, tx.customerName)
+            .arg(tx.amount, 0, 'f', 2)
+            .arg(tx.riskScore, 0, 'f', 1)
+            .arg(tx.decision, tx.primaryReason));
 }
 
-QWidget* MainWindow::createBlacklistPage() {
-    auto *page = new QWidget();
-    auto *lay = new QVBoxLayout(page);
-    lay->setContentsMargins(16, 16, 16, 16);
-    lay->setSpacing(12);
-
-    auto *head = new QLabel(I18n::instance().t(
-        QString::fromUtf8("📋 Quản Lý Danh Sách Đen"),
-        "📋 Blacklist Registry Management"
-    ));
-    head->setStyleSheet("color: #FFFFFF; font-size: 16px; font-weight: bold;");
-    lay->addWidget(head);
-
-    // Form thêm vào blacklist
-    auto *addBox = new QWidget();
-    auto *aLay = new QHBoxLayout(addBox);
-    aLay->setContentsMargins(0, 0, 0, 0);
-    aLay->setSpacing(10);
-
-    cmbBlacklistType_ = new QComboBox();
-    cmbBlacklistType_->addItem(I18n::instance().t(QString::fromUtf8("Địa chỉ IP độc hại"), "Malicious IP Address"), 0);
-    cmbBlacklistType_->addItem(I18n::instance().t(QString::fromUtf8("Số thẻ bị rò rỉ"), "Compromised Card (PAN)"), 1);
-    cmbBlacklistType_->setFixedWidth(180);
-
-    txtBlacklistValue_ = new QLineEdit();
-    txtBlacklistValue_->setPlaceholderText(I18n::instance().t(
-        QString::fromUtf8("Nhập IP hoặc Số thẻ cần chặn..."),
-        "Enter IP or Card number to block..."
-    ));
-
-    btnAddBlacklist_ = new QPushButton(I18n::instance().t(
-        QString::fromUtf8("➕ Thêm Vào Danh Sách Đen"),
-        "➕ Add to Blacklist"
-    ));
-    btnAddBlacklist_->setStyleSheet("background-color: #EF4444; color: white; padding: 6px 14px; border-radius: 6px; font-weight: bold;");
-    connect(btnAddBlacklist_, &QPushButton::clicked, this, &MainWindow::handleAddBlacklist);
-
-    aLay->addWidget(new QLabel(I18n::instance().t(QString::fromUtf8("Loại:"), "Type:")));
-    aLay->addWidget(cmbBlacklistType_);
-    aLay->addWidget(new QLabel(I18n::instance().t(QString::fromUtf8("Giá trị:"), "Value:")));
-    aLay->addWidget(txtBlacklistValue_, 1);
-    aLay->addWidget(btnAddBlacklist_);
-    lay->addWidget(addBox);
-
-    auto *tblLay = new QHBoxLayout();
-    tableBlacklistIps_ = new QTableWidget();
-    tableBlacklistIps_->setColumnCount(2);
-    tableBlacklistIps_->setHorizontalHeaderLabels(I18n::instance().isVietnamese() ? QStringList({
-        QString::fromUtf8("Địa Chỉ IP"), QString::fromUtf8("Trạng Thái")
-    }) : QStringList({
-        "IP Address", "Status"
-    }));
-    tableBlacklistIps_->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-    tableBlacklistIps_->setAlternatingRowColors(true);
-    tblLay->addWidget(tableBlacklistIps_);
-
-    tableBlacklistCards_ = new QTableWidget();
-    tableBlacklistCards_->setColumnCount(2);
-    tableBlacklistCards_->setHorizontalHeaderLabels(I18n::instance().isVietnamese() ? QStringList({
-        QString::fromUtf8("Số Thẻ"), QString::fromUtf8("Trạng Thái")
-    }) : QStringList({
-        "Card Number", "Status"
-    }));
-    tableBlacklistCards_->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
-    tableBlacklistCards_->setAlternatingRowColors(true);
-    tblLay->addWidget(tableBlacklistCards_);
-
-    lay->addLayout(tblLay);
-    refreshBlacklistTables();
-    return page;
+void MainWindow::handleRuleToggled(const QString& ruleKey, bool enabled) {
+    for (auto& r : state_.rules) {
+        if (r.ruleKey == ruleKey) {
+            r.enabled = enabled;
+            break;
+        }
+    }
 }
 
-QWidget* MainWindow::createMlDatasetPage() {
-    auto *page = new QWidget();
-    auto *lay = new QVBoxLayout(page);
-    lay->setContentsMargins(16, 16, 16, 16);
-    lay->setSpacing(12);
-
-    auto *head = new QLabel(I18n::instance().t(
-        QString::fromUtf8("🤖 Mô Hình Học Máy & Cơ Sở Dữ Liệu"),
-        "🤖 Machine Learning & Data Pipeline"
-    ));
-    head->setStyleSheet("color: #FFFFFF; font-size: 16px; font-weight: bold;");
-    lay->addWidget(head);
-
-    auto *txtInfo = new QTextEdit();
-    txtInfo->setReadOnly(true);
-    txtInfo->setStyleSheet("background-color: #111C38; color: #F8FAFC; border: 1px solid #1E2D5A; border-radius: 8px; font-size: 13px; font-family: Consolas, monospace; padding: 12px;");
-    txtInfo->setText(
-        "=== MÔ HÌNH NATIVE ML PREDICTOR TRONG C++ CORE ===\n\n"
-        "- Kiến trúc mô hình: Calibrated Logistic Regression\n"
-        "- Tập tin trọng số: data/model_weights.json (Tự động đọc vào bộ nhớ khi khởi động)\n"
-        "- Vector đặc trưng 4 chiều (Feature Vector):\n"
-        "  [1] amount      : Số tiền giao dịch chuẩn hóa (Z-Score)\n"
-        "  [2] velocity    : Tần suất quẹt thẻ trong 60 giây (Sliding Window Deque)\n"
-        "  [3] distance    : Khoảng cách địa lý Haversine so với vị trí đăng ký (km)\n"
-        "  [4] device_risk : Cờ cảnh báo thiết bị (Giả lập Emulator, Root/Jailbreak)\n\n"
-        "- Hàm suy luận C++:\n"
-        "  z = bias + sum(w_i * x_i)\n"
-        "  probability = 1.0 / (1.0 + exp(-z))\n"
-        "- Thời gian suy luận trung bình: < 0.5 microseconds (siêu tốc độ không phụ thuộc Python runtime)\n"
-    );
-    lay->addWidget(txtInfo, 1);
-
-    return page;
-}
-
-// =========================================================================
-// SLOTS PHỤ TRỢ (CUSTOMER & ACCOUNT MANAGEMENT)
-// =========================================================================
-
-void MainWindow::refreshCustomerTable() {
-    if (!tableCustomers_) return;
+// ============================================================================
+// PAGE 1 SLOTS (CustomerDAL & AccountDAL)
+// ============================================================================
+void MainWindow::refreshCustomersTable() {
+    const QString prevCust = selectedCustomerId();
     tableCustomers_->setRowCount(0);
-    const auto& custs = customerRepo_.getAll();
 
-    for (int i = 0; i < custs.size(); ++i) {
-        int r = tableCustomers_->rowCount();
+    for (const auto& c : state_.customers) {
+        const int r = tableCustomers_->rowCount();
         tableCustomers_->insertRow(r);
+        tableCustomers_->setItem(r, 0, makeItem(c.customerId, Qt::AlignCenter, QColor(NeonTheme::NEON_CYAN), true, true));
+        tableCustomers_->setItem(r, 1, makeItem(c.fullName, Qt::AlignVCenter | Qt::AlignLeft, QColor(NeonTheme::TEXT_PRIMARY), false, true));
+        tableCustomers_->setItem(r, 2, makeItem(c.email));
+        tableCustomers_->setItem(r, 3, makeItem(c.phone, Qt::AlignCenter, QColor(NeonTheme::TEXT_SECONDARY), true));
+        tableCustomers_->setItem(r, 4, makeItem(c.city, Qt::AlignCenter));
+        tableCustomers_->setItem(r, 5, makeItem(c.riskTier, Qt::AlignCenter, NeonTheme::decisionColor(c.riskTier), true, true));
+        tableCustomers_->setItem(r, 6, makeItem(c.kycVerified ? "VERIFIED" : "UNVERIFIED", Qt::AlignCenter,
+                                                c.kycVerified ? QColor(NeonTheme::NEON_EMERALD) : QColor(NeonTheme::NEON_AMBER), true, true));
+        tableCustomers_->setItem(r, 7, makeItem(QString::number(state_.countAccountsForCustomer(c.customerId)), Qt::AlignCenter, QColor(NeonTheme::NEON_CYAN), true, true));
+    }
 
-        const auto& c = custs[i];
-        tableCustomers_->setItem(r, 0, new QTableWidgetItem(QString::fromStdString(c.getCustomerId())));
-        tableCustomers_->setItem(r, 1, new QTableWidgetItem(QString::fromStdString(c.getFullName())));
-        tableCustomers_->setItem(r, 2, new QTableWidgetItem(QString::fromStdString(c.getEmail())));
-        tableCustomers_->setItem(r, 3, new QTableWidgetItem(QString::fromStdString(c.getPhoneNumber())));
-        tableCustomers_->setItem(r, 4, new QTableWidgetItem(QString::fromStdString(c.getHomeLocation().getCity())));
-
-        auto *tierItem = new QTableWidgetItem(QString::fromStdString(std::string(toString(c.getRiskTier()))));
-        tierItem->setTextAlignment(Qt::AlignCenter);
-        tableCustomers_->setItem(r, 5, tierItem);
-
-        auto *kycItem = new QTableWidgetItem(c.isKycVerified() ? 
-            I18n::instance().t(QString::fromUtf8("ĐÃ XÁC MINH"), "VERIFIED") : 
-            I18n::instance().t(QString::fromUtf8("CHƯA XÁC MINH"), "UNVERIFIED"));
-        kycItem->setTextAlignment(Qt::AlignCenter);
-        tableCustomers_->setItem(r, 6, kycItem);
-
-        int accCount = static_cast<int>(accountRepo_.findByCustomerId(c.getCustomerId()).size());
-        auto *accItem = new QTableWidgetItem(I18n::instance().t(
-            QString("%1 tài khoản").arg(accCount),
-            QString("%1 accounts").arg(accCount)
-        ));
-        accItem->setTextAlignment(Qt::AlignCenter);
-        tableCustomers_->setItem(r, 7, accItem);
+    int targetRow = 0;
+    for (int r = 0; r < tableCustomers_->rowCount(); ++r) {
+        if (tableCustomers_->item(r, 0)->text() == prevCust) {
+            targetRow = r;
+            break;
+        }
+    }
+    if (tableCustomers_->rowCount() > 0) {
+        tableCustomers_->selectRow(targetRow);
+        refreshLinkedAccountsTable(tableCustomers_->item(targetRow, 0)->text());
     }
 }
 
-void MainWindow::handleCustomerTableSelectionChanged() {
-    int r = tableCustomers_->currentRow();
-    if (r < 0) return;
-
-    std::string cid = tableCustomers_->item(r, 0)->text().toStdString();
-    Customer* cust = customerRepo_.findById(cid);
-    if (!cust) return;
-
-    lblSelectedCustomerDetail_->setText(QString::fromUtf8("Khách hàng đang chọn: %1 - %2")
-                                        .arg(QString::fromStdString(cust->getCustomerId()), QString::fromStdString(cust->getFullName())));
-
+void MainWindow::refreshLinkedAccountsTable(const QString& customerId) {
     tableCustomerLinkedAccounts_->setRowCount(0);
-    auto accs = accountRepo_.findByCustomerId(cust->getCustomerId());
-    for (int i = 0; i < accs.size(); ++i) {
-        Account* a = accs[i];
-        if (!a) continue;
-        int row = tableCustomerLinkedAccounts_->rowCount();
-        tableCustomerLinkedAccounts_->insertRow(row);
-        tableCustomerLinkedAccounts_->setItem(row, 0, new QTableWidgetItem(QString::fromStdString(a->getAccountId())));
-        tableCustomerLinkedAccounts_->setItem(row, 1, new QTableWidgetItem(QString("$%1").arg(a->getBalance(), 0, 'f', 2)));
-        tableCustomerLinkedAccounts_->setItem(row, 2, new QTableWidgetItem(QString::fromStdString(a->getCurrency())));
-        tableCustomerLinkedAccounts_->setItem(row, 3, new QTableWidgetItem(QString::fromStdString(std::string(toString(a->getStatus())))));
+    for (const auto& a : state_.accounts) {
+        if (a.customerId != customerId) continue;
+        const int r = tableCustomerLinkedAccounts_->rowCount();
+        tableCustomerLinkedAccounts_->insertRow(r);
+        tableCustomerLinkedAccounts_->setItem(r, 0, makeItem(a.accountId, Qt::AlignCenter, QColor(NeonTheme::NEON_CYAN), true, true));
+        tableCustomerLinkedAccounts_->setItem(r, 1, makeItem(QString("$%1").arg(a.balance, 0, 'f', 2), Qt::AlignVCenter | Qt::AlignRight, QColor(NeonTheme::TEXT_PRIMARY), true, true));
+        tableCustomerLinkedAccounts_->setItem(r, 2, makeItem(a.currency, Qt::AlignCenter, QColor(NeonTheme::TEXT_SECONDARY), true));
+        tableCustomerLinkedAccounts_->setItem(r, 3, makeItem(a.status, Qt::AlignCenter, NeonTheme::decisionColor(a.status), true, true));
+    }
+    if (tableCustomerLinkedAccounts_->rowCount() > 0) {
+        tableCustomerLinkedAccounts_->selectRow(0);
     }
 }
 
-void MainWindow::handleUpdateCustomerTier() {
-    int r = tableCustomers_->currentRow();
-    if (r < 0) {
-        QMessageBox::warning(this, QString::fromUtf8("Cảnh Báo"), QString::fromUtf8("Vui lòng chọn khách hàng trong bảng!"));
-        return;
-    }
-    std::string cid = tableCustomers_->item(r, 0)->text().toStdString();
-    Customer* cust = customerRepo_.findById(cid);
-    if (!cust) return;
+QString MainWindow::selectedCustomerId() const {
+    const int row = tableCustomers_->currentRow();
+    if (row < 0 || !tableCustomers_->item(row, 0)) return {};
+    return tableCustomers_->item(row, 0)->text();
+}
 
-    QStringList tiers = {"NEW", "ESTABLISHED", "TRUSTED", "SUSPICIOUS", "BANNED"};
+QString MainWindow::selectedAccountId() const {
+    const int row = tableCustomerLinkedAccounts_->currentRow();
+    if (row < 0 || !tableCustomerLinkedAccounts_->item(row, 0)) return {};
+    return tableCustomerLinkedAccounts_->item(row, 0)->text();
+}
+
+void MainWindow::handleCustomerSelected() {
+    const QString cid = selectedCustomerId();
+    if (!cid.isEmpty()) {
+        refreshLinkedAccountsTable(cid);
+    }
+}
+
+void MainWindow::handleAddCustomer() {
+    QDialog dlg(this);
+    dlg.setWindowTitle(TR("btn_add_cust"));
+    dlg.setMinimumWidth(380);
+    auto* form = new QFormLayout(&dlg);
+    auto* txtName  = new QLineEdit(&dlg);
+    auto* txtEmail = new QLineEdit(&dlg);
+    auto* txtPhone = new QLineEdit(&dlg);
+    auto* txtCity  = new QLineEdit(&dlg);
+    txtCity->setText("Da Nang");
+
+    form->addRow("Full Name:", txtName);
+    form->addRow("Email:", txtEmail);
+    form->addRow("Phone:", txtPhone);
+    form->addRow("City:", txtCity);
+
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    form->addRow(buttons);
+
+    if (dlg.exec() == QDialog::Accepted && !txtName->text().trimmed().isEmpty()) {
+        CustomerRecord c;
+        c.customerId = state_.nextCustomerId();
+        c.fullName = txtName->text().trimmed();
+        c.email = txtEmail->text().trimmed().isEmpty() ? "customer@epfd.vn" : txtEmail->text().trimmed();
+        c.phone = txtPhone->text().trimmed().isEmpty() ? "0905-000-000" : txtPhone->text().trimmed();
+        c.city = txtCity->text().trimmed();
+        c.riskTier = "NEW";
+        c.kycVerified = false;
+        state_.addAndSaveCustomer(c);
+        refreshCustomersTable();
+    }
+}
+
+void MainWindow::handleOpenAccount() {
+    const QString cid = selectedCustomerId();
+    if (cid.isEmpty()) return;
     bool ok = false;
-    QString chosen = QInputDialog::getItem(this, QString::fromUtf8("Đổi Hạng Rủi Ro"),
-                                          QString::fromUtf8("Chọn Hạng Rủi Ro (Risk Tier) mới cho khách hàng:"),
-                                          tiers, static_cast<int>(cust->getRiskTier()), false, &ok);
+    const double initBal = QInputDialog::getDouble(this, TR("btn_open_acct"),
+                                                   QString("Initial Balance USD (%1):").arg(cid),
+                                                   1000.0, 0.0, 1000000.0, 2, &ok);
     if (!ok) return;
+    AccountRecord a;
+    a.accountId = state_.nextAccountId();
+    a.customerId = cid;
+    a.balance = initBal;
+    a.currency = "USD";
+    a.status = "ACTIVE";
+    state_.addAndSaveAccount(a);
+    refreshCustomersTable();
+}
 
-    int idx = tiers.indexOf(chosen);
-    if (idx >= 0) {
-        cust->setRiskTier(static_cast<CustomerRiskTier>(idx));
-        customerRepo_.update(*cust);
-        customerRepo_.syncToDisk("data/customers.txt");
-        refreshCustomerTable();
-        tableCustomers_->selectRow(r);
-        QMessageBox::information(this, QString::fromUtf8("Thành Công"),
-                                 QString::fromUtf8("Đã cập nhật Risk Tier của %1 thành %2!")
-                                 .arg(QString::fromStdString(cust->getFullName()), chosen));
+void MainWindow::handleToggleKyc() {
+    const QString cid = selectedCustomerId();
+    for (auto& c : state_.customers) {
+        if (c.customerId == cid) {
+            c.kycVerified = !c.kycVerified;
+            state_.updateAndSaveCustomer(c);
+            break;
+        }
     }
+    refreshCustomersTable();
 }
 
-void MainWindow::handleToggleCustomerKyc() {
-    int r = tableCustomers_->currentRow();
-    if (r < 0) return;
-    std::string cid = tableCustomers_->item(r, 0)->text().toStdString();
-    Customer* cust = customerRepo_.findById(cid);
-    if (!cust) return;
-    cust->setKycVerified(!cust->isKycVerified());
-    customerRepo_.update(*cust);
-    customerRepo_.syncToDisk("data/customers.txt");
-    refreshCustomerTable();
-    tableCustomers_->selectRow(r);
-}
-
-void MainWindow::handleAddNewCustomer() {
+void MainWindow::handleChangeRiskTier() {
+    const QString cid = selectedCustomerId();
+    if (cid.isEmpty()) return;
+    const QStringList tiers = {"NEW", "ESTABLISHED", "TRUSTED", "SUSPICIOUS", "BANNED"};
     bool ok = false;
-    QString name = QInputDialog::getText(this, QString::fromUtf8("Thêm Khách Hàng"),
-                                        QString::fromUtf8("Họ và Tên khách hàng mới:"),
-                                        QLineEdit::Normal, QString::fromUtf8("Pham Van D"), &ok);
-    if (!ok || name.trimmed().isEmpty()) return;
-
-    int newIdNum = customerRepo_.count() + 1;
-    std::string newCustId = "CUST_" + std::to_string(100 + newIdNum);
-    Location loc("Vietnam", "Da Nang", 16.0544, 108.2022);
-    Customer newCust(newCustId, name.trimmed().toStdString(), "user" + std::to_string(newIdNum) + "@bank.vn",
-                     "0905000" + std::to_string(newIdNum), loc, CustomerRiskTier::NEW, true);
-
-    customerRepo_.add(newCust);
-    customerRepo_.syncToDisk("data/customers.txt");
-    refreshCustomerTable();
+    const QString chosen = QInputDialog::getItem(this, TR("btn_change_tier"),
+                                                 QString("Select Risk Tier (%1):").arg(cid),
+                                                 tiers, 0, false, &ok);
+    if (!ok) return;
+    for (auto& c : state_.customers) {
+        if (c.customerId == cid) {
+            c.riskTier = chosen;
+            state_.updateAndSaveCustomer(c);
+            break;
+        }
+    }
+    refreshCustomersTable();
 }
 
-void MainWindow::handleCreateAccountForCustomer() {
-    int r = tableCustomers_->currentRow();
-    if (r < 0) {
-        QMessageBox::warning(this, QString::fromUtf8("Cảnh báo"), QString::fromUtf8("Vui lòng chọn khách hàng trong bảng!"));
-        return;
-    }
-    std::string cid = tableCustomers_->item(r, 0)->text().toStdString();
-    Customer* cust = customerRepo_.findById(cid);
-    if (!cust) return;
-
-    auto currentAccs = accountRepo_.findByCustomerId(cid);
-    std::string newAccId = "ACC_" + cid + "_" + std::to_string(currentAccs.size() + 1);
-    Account newAcc(newAccId, cid, 2000.0, "USD");
-    accountRepo_.add(newAcc);
-    accountRepo_.syncToDisk("data/accounts.txt");
-
-    cust->addLinkedAccount(newAccId);
-    customerRepo_.update(*cust);
-    customerRepo_.syncToDisk("data/customers.txt");
-
-    refreshCustomerTable();
-    tableCustomers_->selectRow(r);
-    handleCustomerTableSelectionChanged();
-
-    QMessageBox::information(this, QString::fromUtf8("Thành Công"),
-                             QString::fromUtf8("Đã mở thành công tài khoản %1 cho khách hàng %2!")
-                             .arg(QString::fromStdString(newAccId), QString::fromStdString(cust->getFullName())));
-}
-
-void MainWindow::handleAccountSelectionChanged() {
-    int r = tableCustomerLinkedAccounts_->currentRow();
-    if (r < 0) {
-        if (lblSelectedAccountInfo_) lblSelectedAccountInfo_->setText(QString::fromUtf8("Chưa chọn tài khoản"));
-        return;
-    }
-    std::string accId = tableCustomerLinkedAccounts_->item(r, 0)->text().toStdString();
-    Account* acc = accountRepo_.findById(accId);
-    if (!acc) return;
-    if (lblSelectedAccountInfo_) {
-        lblSelectedAccountInfo_->setText(QString::fromUtf8("Đang chọn: %1 | Số dư: $%2 | %3")
-            .arg(QString::fromStdString(acc->getAccountId()))
-            .arg(acc->getBalance(), 0, 'f', 2)
-            .arg(QString::fromStdString(std::string(toString(acc->getStatus())))));
-    }
-}
-
-void MainWindow::handleDeposit() {
-    int r = tableCustomerLinkedAccounts_->currentRow();
-    if (r < 0) {
-        QMessageBox::warning(this, QString::fromUtf8("Cảnh Báo"), QString::fromUtf8("Vui lòng chọn tài khoản trong bảng tài khoản liên kết!"));
-        return;
-    }
-    std::string accId = tableCustomerLinkedAccounts_->item(r, 0)->text().toStdString();
-    Account* acc = accountRepo_.findById(accId);
-    if (!acc) return;
-
+void MainWindow::handleAccountDeposit() {
+    const QString aid = selectedAccountId();
+    if (aid.isEmpty()) return;
     bool ok = false;
-    double amount = QInputDialog::getDouble(this, QString::fromUtf8("Nạp Tiền Vào Tài Khoản"),
-                                            QString::fromUtf8("Nhập số tiền cần nạp ($ USD):"),
-                                            500.0, 1.0, 1000000.0, 2, &ok);
-    if (!ok || amount <= 0.0) return;
-
-    acc->deposit(amount);
-    accountRepo_.update(*acc);
-    accountRepo_.syncToDisk("data/accounts.txt");
-
-    handleCustomerTableSelectionChanged();
-    tableCustomerLinkedAccounts_->selectRow(r);
-    QMessageBox::information(this, QString::fromUtf8("Thành Công"),
-                             QString::fromUtf8("Đã nạp thành công $%1 vào tài khoản %2. Số dư mới: $%3")
-                             .arg(amount, 0, 'f', 2)
-                             .arg(QString::fromStdString(accId))
-                             .arg(acc->getBalance(), 0, 'f', 2));
+    const double amt = QInputDialog::getDouble(this, TR("btn_deposit"),
+                                               QString("Deposit USD into %1:").arg(aid),
+                                               500.0, 1.0, 1000000.0, 2, &ok);
+    if (!ok) return;
+    for (auto& a : state_.accounts) {
+        if (a.accountId == aid) {
+            if (a.status != "ACTIVE") {
+                QMessageBox::warning(this, "Account Blocked", "Account is FROZEN/CLOSED.");
+                return;
+            }
+            a.balance += amt;
+            state_.updateAndSaveAccount(a);
+            break;
+        }
+    }
+    refreshLinkedAccountsTable(selectedCustomerId());
 }
 
-void MainWindow::handleWithdraw() {
-    int r = tableCustomerLinkedAccounts_->currentRow();
-    if (r < 0) {
-        QMessageBox::warning(this, QString::fromUtf8("Cảnh Báo"), QString::fromUtf8("Vui lòng chọn tài khoản trong bảng tài khoản liên kết!"));
-        return;
-    }
-    std::string accId = tableCustomerLinkedAccounts_->item(r, 0)->text().toStdString();
-    Account* acc = accountRepo_.findById(accId);
-    if (!acc) return;
-
+void MainWindow::handleAccountWithdraw() {
+    const QString aid = selectedAccountId();
+    if (aid.isEmpty()) return;
     bool ok = false;
-    double amount = QInputDialog::getDouble(this, QString::fromUtf8("Rút Tiền Từ Tài Khoản"),
-                                            QString::fromUtf8("Nhập số tiền cần rút ($ USD):"),
-                                            100.0, 1.0, acc->getBalance(), 2, &ok);
-    if (!ok || amount <= 0.0) return;
-
-    if (!acc->withdraw(amount)) {
-        QMessageBox::critical(this, QString::fromUtf8("Lỗi Rút Tiền"),
-                              QString::fromUtf8("Không thể rút tiền! Vui lòng kiểm tra trạng thái hoạt động hoặc số dư tài khoản."));
-        return;
+    const double amt = QInputDialog::getDouble(this, TR("btn_withdraw"),
+                                               QString("Withdraw USD from %1:").arg(aid),
+                                               200.0, 1.0, 1000000.0, 2, &ok);
+    if (!ok) return;
+    for (auto& a : state_.accounts) {
+        if (a.accountId == aid) {
+            if (a.status != "ACTIVE") {
+                QMessageBox::warning(this, "Account Blocked", "Account is FROZEN/CLOSED.");
+                return;
+            }
+            if (amt > a.balance) {
+                QMessageBox::warning(this, "Insufficient Funds", "Withdrawal exceeds current balance.");
+                return;
+            }
+            a.balance -= amt;
+            state_.updateAndSaveAccount(a);
+            break;
+        }
     }
-
-    accountRepo_.update(*acc);
-    accountRepo_.syncToDisk("data/accounts.txt");
-
-    handleCustomerTableSelectionChanged();
-    tableCustomerLinkedAccounts_->selectRow(r);
-    QMessageBox::information(this, QString::fromUtf8("Thành Công"),
-                             QString::fromUtf8("Đã rút thành công $%1 từ tài khoản %2. Số dư mới: $%3")
-                             .arg(amount, 0, 'f', 2)
-                             .arg(QString::fromStdString(accId))
-                             .arg(acc->getBalance(), 0, 'f', 2));
+    refreshLinkedAccountsTable(selectedCustomerId());
 }
 
-void MainWindow::handleFreezeAccount() {
-    int r = tableCustomerLinkedAccounts_->currentRow();
-    if (r < 0) {
-        QMessageBox::warning(this, QString::fromUtf8("Cảnh Báo"), QString::fromUtf8("Vui lòng chọn tài khoản trong bảng tài khoản liên kết!"));
-        return;
+void MainWindow::handleAccountFreeze() {
+    const QString aid = selectedAccountId();
+    for (auto& a : state_.accounts) {
+        if (a.accountId == aid) {
+            a.status = "FROZEN";
+            state_.updateAndSaveAccount(a);
+            break;
+        }
     }
-    std::string accId = tableCustomerLinkedAccounts_->item(r, 0)->text().toStdString();
-    if (accountRepo_.freezeAccount(accId)) {
-        accountRepo_.syncToDisk("data/accounts.txt");
-        handleCustomerTableSelectionChanged();
-        tableCustomerLinkedAccounts_->selectRow(r);
-        QMessageBox::warning(this, QString::fromUtf8("Đóng Băng"),
-                             QString::fromUtf8("Tài khoản %1 đã bị ĐÓNG BĂNG khẩn cấp!").arg(QString::fromStdString(accId)));
-    }
+    refreshLinkedAccountsTable(selectedCustomerId());
 }
 
-void MainWindow::handleUnfreezeAccount() {
-    int r = tableCustomerLinkedAccounts_->currentRow();
-    if (r < 0) {
-        QMessageBox::warning(this, QString::fromUtf8("Cảnh Báo"), QString::fromUtf8("Vui lòng chọn tài khoản trong bảng tài khoản liên kết!"));
-        return;
+void MainWindow::handleAccountUnfreeze() {
+    const QString aid = selectedAccountId();
+    for (auto& a : state_.accounts) {
+        if (a.accountId == aid) {
+            a.status = "ACTIVE";
+            state_.updateAndSaveAccount(a);
+            break;
+        }
     }
-    std::string accId = tableCustomerLinkedAccounts_->item(r, 0)->text().toStdString();
-    if (accountRepo_.unfreezeAccount(accId)) {
-        accountRepo_.syncToDisk("data/accounts.txt");
-        handleCustomerTableSelectionChanged();
-        tableCustomerLinkedAccounts_->selectRow(r);
-        QMessageBox::information(this, QString::fromUtf8("Mở Băng"),
-                                 QString::fromUtf8("Tài khoản %1 đã được kích hoạt mở băng trở lại.").arg(QString::fromStdString(accId)));
-    }
+    refreshLinkedAccountsTable(selectedCustomerId());
 }
 
-void MainWindow::refreshAccountTable() {
-    handleCustomerTableSelectionChanged();
-}
-
+// ============================================================================
+// PAGE 2 SLOTS (Review Queue)
+// ============================================================================
 void MainWindow::refreshReviewQueueTable() {
-    if (!tableReviewQueue_) return;
+    state_.sortReviewQueueDescending();
     tableReviewQueue_->setRowCount(0);
-    // Mẫu
-    int r = tableReviewQueue_->rowCount();
-    tableReviewQueue_->insertRow(r);
-    tableReviewQueue_->setItem(r, 0, new QTableWidgetItem("TXN-20260624-1003"));
-    tableReviewQueue_->setItem(r, 1, new QTableWidgetItem("CUST_CHARLIE"));
-    tableReviewQueue_->setItem(r, 2, new QTableWidgetItem("$8,200.00"));
-    tableReviewQueue_->setItem(r, 3, new QTableWidgetItem("72.0 / 100"));
-    tableReviewQueue_->setItem(r, 4, new QTableWidgetItem(QString::fromUtf8("Số tiền lớn bất thường + IP lạ")));
-    tableReviewQueue_->setItem(r, 5, new QTableWidgetItem(QString::fromUtf8("Yêu cầu mã xác thực OTP")));
+    for (const auto& item : state_.reviewQueue) {
+        const int r = tableReviewQueue_->rowCount();
+        tableReviewQueue_->insertRow(r);
+        tableReviewQueue_->setItem(r, 0, makeItem(item.txId, Qt::AlignCenter, QColor(NeonTheme::NEON_CYAN), true, true));
+        tableReviewQueue_->setItem(r, 1, makeItem(item.customerId, Qt::AlignCenter, QColor(NeonTheme::TEXT_PRIMARY), true));
+        tableReviewQueue_->setItem(r, 2, makeItem(QString("$%1").arg(item.amount, 0, 'f', 2), Qt::AlignVCenter | Qt::AlignRight, QColor(NeonTheme::TEXT_PRIMARY), true, true));
+        tableReviewQueue_->setItem(r, 3, makeItem(QString::number(item.riskScore, 'f', 1), Qt::AlignCenter, NeonTheme::decisionColor(item.recommendedAction), true, true));
+        tableReviewQueue_->setItem(r, 4, makeItem(item.primaryReason));
+        tableReviewQueue_->setItem(r, 5, makeItem(item.recommendedAction, Qt::AlignCenter, NeonTheme::decisionColor(item.recommendedAction), true, true));
+    }
+    lblQueueCount_->setText(QString("%1 Pending").arg(state_.reviewQueue.size()));
+    if (tableReviewQueue_->rowCount() > 0) {
+        tableReviewQueue_->selectRow(0);
+        handleReviewRowSelected();
+    } else {
+        txtReviewDetail_->setPlainText("PriorityQueue<RiskAssessment> is currently empty.");
+    }
+}
+
+void MainWindow::handleReviewRowSelected() {
+    const int r = tableReviewQueue_->currentRow();
+    if (r < 0 || r >= state_.reviewQueue.size()) return;
+    txtReviewDetail_->setPlainText(state_.reviewQueue[r].detailLog);
 }
 
 void MainWindow::handleReviewQueueApprove() {
-    QMessageBox::information(this, QString::fromUtf8("Phê Duyệt"), QString::fromUtf8("Điều tra viên đã ghi đè phê duyệt giao dịch thành công."));
+    const int r = tableReviewQueue_->currentRow();
+    if (r < 0 || r >= state_.reviewQueue.size()) return;
+    const QString txId = state_.reviewQueue[r].txId;
+    state_.updateTransactionStatusAndSave(txId, "APPROVE", static_cast<int>(TransactionStatus::APPROVED), 0);
+    state_.reviewQueue.removeAt(r);
+    refreshReviewQueueTable();
+    refreshDashboardWidgets();
+    QMessageBox::information(this, TR("btn_override_ok"),
+                             QString("Đã ghi đè phê duyệt giao dịch %1.").arg(txId));
 }
 
 void MainWindow::handleReviewQueueConfirmFraud() {
-    QMessageBox::warning(this, QString::fromUtf8("Khẳng Định Gian Lận"), QString::fromUtf8("Đã khẳng định gian lận! Tài khoản đã bị đóng băng."));
-}
-
-void MainWindow::refreshBlacklistTables() {
-    if (!tableBlacklistIps_ || !tableBlacklistCards_) return;
-    tableBlacklistIps_->setRowCount(0);
-    tableBlacklistCards_->setRowCount(0);
-
-    std::ifstream ifs("data/blacklist.txt");
-    if (ifs.is_open()) {
-        std::string line;
-        while (std::getline(ifs, line)) {
-            if (line.empty() || line[0] == '#') continue;
-            if (line.rfind("IP:", 0) == 0) {
-                std::string ip = line.substr(3);
-                int r = tableBlacklistIps_->rowCount();
-                tableBlacklistIps_->insertRow(r);
-                tableBlacklistIps_->setItem(r, 0, new QTableWidgetItem(QString::fromStdString(ip)));
-                tableBlacklistIps_->setItem(r, 1, new QTableWidgetItem(I18n::instance().t(QString::fromUtf8("ĐÃ CHẶN"), "BLOCKED")));
-            } else if (line.rfind("CARD:", 0) == 0) {
-                std::string card = line.substr(5);
-                int r = tableBlacklistCards_->rowCount();
-                tableBlacklistCards_->insertRow(r);
-                tableBlacklistCards_->setItem(r, 0, new QTableWidgetItem(QString::fromStdString(card)));
-                tableBlacklistCards_->setItem(r, 1, new QTableWidgetItem(I18n::instance().t(QString::fromUtf8("ĐÃ CHẶN"), "BLOCKED")));
-            }
+    const int r = tableReviewQueue_->currentRow();
+    if (r < 0 || r >= state_.reviewQueue.size()) return;
+    const QString txId = state_.reviewQueue[r].txId;
+    const QString cid = state_.reviewQueue[r].customerId;
+    state_.updateTransactionStatusAndSave(txId, "BLOCK", static_cast<int>(TransactionStatus::BLOCKED), 1);
+    for (auto& a : state_.accounts) {
+        if (a.customerId == cid) {
+            a.status = "FROZEN";
+            state_.updateAndSaveAccount(a);
         }
     }
-}
-
-void MainWindow::handleAddBlacklist() {
-    std::string val = txtBlacklistValue_->text().trimmed().toStdString();
-    if (val.empty()) return;
-    int type = cmbBlacklistType_->currentIndex();
-    auto* blRule = service_.getRiskEngine().getBlacklistRule();
-    if (type == 0) {
-        if (blRule) {
-            blRule->addBlacklistedIp(val);
-            blRule->appendBlacklistToFile("IP", val, "data/blacklist.txt");
-        }
-    } else {
-        if (blRule) {
-            blRule->addBlacklistedCard(val);
-            blRule->appendBlacklistToFile("CARD", val, "data/blacklist.txt");
-        }
-    }
-    refreshBlacklistTables();
-    txtBlacklistValue_->clear();
-    QMessageBox::information(this, QString::fromUtf8("Thành Công"), QString::fromUtf8("Đã thêm vào Bảng băm Blacklist (HashMap) và lưu xuống file data/blacklist.txt!"));
-}
-
-void MainWindow::handleLogout() {
-    auto res = QMessageBox::question(this, QString::fromUtf8("Đăng Xuất"),
-                                    QString::fromUtf8("Bạn có chắc chắn muốn đăng xuất khỏi quyền Admin?"),
-                                    QMessageBox::Yes | QMessageBox::No);
-    if (res == QMessageBox::Yes) {
-        if (authService_) authService_->logout();
-        logged_out_ = true;
-        close();
-    }
-}
-
-// =========================================================================
-// THEME STYLING (QSS) - KHỚP TỪNG MÃ MÀU VỚI GIAO DIỆN MẪU
-// =========================================================================
-void MainWindow::applyThemeStyles() {
-    setStyleSheet(R"(
-        * {
-            font-family: "Segoe UI", "Segoe UI Variable Text", "Inter", -apple-system, BlinkMacSystemFont, "Roboto", sans-serif;
-        }
-        QWidget#centralWidget {
-            background-color: #0B132B;
-        }
-        #topHeader {
-            background-color: #0E1838;
-            border-bottom: 1px solid #1C2B54;
-        }
-        #leftSidebar {
-            background-color: #0E1838;
-            border-right: 1px solid #1C2B54;
-        }
-        #searchContainer {
-            background-color: #131F3F;
-            border: 1px solid #1E2D5A;
-            border-radius: 8px;
-        }
-        #engineStatusPill {
-            background-color: #131F3F;
-            border: 1px solid #1E2D5A;
-            border-radius: 16px;
-        }
-        #brandCard {
-            background-color: #111C38;
-            border: 1px solid #1E2D5A;
-            border-radius: 10px;
-        }
-        #kpiCard {
-            background-color: #111C38;
-            border: 1px solid #1C2B54;
-            border-radius: 10px;
-        }
-        #dashboardCard {
-            background-color: #111C38;
-            border: 1px solid #1C2B54;
-            border-radius: 10px;
-        }
-        #scenarioActionCard {
-            background-color: #131F3F;
-            border: 1px solid #1E2D5A;
-            border-radius: 8px;
-        }
-        #alertCardItem {
-            background-color: #131F3F;
-            border: 1px solid #1E2D5A;
-            border-radius: 6px;
-        }
-        QTableWidget {
-            background-color: #111C38;
-            alternate-background-color: #142145;
-            gridline-color: #1C2B54;
-            color: #F8FAFC;
-            border: none;
-            border-radius: 6px;
-            font-size: 12px;
-        }
-        QHeaderView::section {
-            background-color: #131F3F;
-            color: #94A3B8;
-            font-weight: 700;
-            font-size: 11px;
-            padding: 6px 4px;
-            border: none;
-            border-bottom: 1px solid #1C2B54;
-        }
-        QTableWidget::item {
-            padding: 5px 6px;
-        }
-        QTableWidget::item:selected {
-            background-color: #0284C7;
-            color: #FFFFFF;
-        }
-        QComboBox#filterDropdown {
-            background-color: #131F3F;
-            color: #CBD5E1;
-            border: 1px solid #1E2D5A;
-            border-radius: 6px;
-            padding: 3px 8px;
-            font-size: 11px;
-        }
-        QComboBox#filterDropdown QAbstractItemView {
-            background-color: #131F3F;
-            color: #FFFFFF;
-            selection-background-color: #0284C7;
-        }
-        QGroupBox {
-            color: #FFFFFF;
-            font-weight: bold;
-            font-size: 12px;
-            border: 1px solid #1C2B54;
-            border-radius: 8px;
-            margin-top: 8px;
-            padding-top: 10px;
-            background-color: #111C38;
-        }
-        QGroupBox::title {
-            subcontrol-origin: margin;
-            left: 10px;
-            padding: 0 4px;
-            color: #38BDF8;
-        }
-        QScrollBar:vertical {
-            border: none;
-            background: #0B132B;
-            width: 8px;
-            border-radius: 4px;
-        }
-        QScrollBar::handle:vertical {
-            background: #1E2D5A;
-            min-height: 20px;
-            border-radius: 4px;
-        }
-        QScrollBar::handle:vertical:hover {
-            background: #0284C7;
-        }
-        QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
-            height: 0px;
-        }
-    )");
-}
-
-void MainWindow::handleToggleLanguage() {
-    I18n::instance().toggle();
-    rebuildUi();
-}
-
-void MainWindow::rebuildUi() {
-    int currentTab = currentPageIndex_;
-    navButtons_.clear();
-
-    QWidget* old = centralWidget();
-    if (old) {
-        setCentralWidget(nullptr);
-        delete old;
-    }
-
-    setWindowTitle(I18n::instance().t(
-        QString::fromUtf8("PBL2: Hệ thống Phát hiện Gian lận Thanh toán & Quản trị Rủi ro"),
-        "PBL2: Electronic Payment Fraud Detection & Risk Management System"
-    ));
-
-    setupUi();
-    applyThemeStyles();
-
-    refreshCustomerTable();
-    refreshAccountTable();
-    refreshBlacklistTables();
+    state_.reviewQueue.removeAt(r);
     refreshReviewQueueTable();
-
-    handleNavButtonClicked(currentTab);
+    refreshCustomersTable();
+    refreshDashboardWidgets();
+    QMessageBox::warning(this, TR("btn_confirm_fraud"),
+                         QString("Đã xác nhận gian lận %1 và đóng băng toàn bộ tài khoản của %2.").arg(txId, cid));
 }
 
-void MainWindow::showAboutDialog() {
-    QDialog dlg(this);
-    dlg.setWindowTitle(I18n::instance().t(
-        QString::fromUtf8("PBL2: Giới thiệu Hệ thống & Kiến trúc Hoạt động"),
-        "PBL2: System Overview & Architecture Guide"
-    ));
-    dlg.setFixedSize(680, 560);
-    dlg.setStyleSheet("background-color: #0F172A; color: #F8FAFC;");
-
-    auto *lay = new QVBoxLayout(&dlg);
-    lay->setContentsMargins(20, 20, 20, 20);
-    lay->setSpacing(12);
-
-    auto *txt = new QTextEdit(&dlg);
-    txt->setReadOnly(true);
-    txt->setStyleSheet("background-color: #1E293B; border: 1px solid #334155; border-radius: 8px; padding: 14px; color: #E2E8F0; font-size: 13px; font-family: 'Segoe UI', sans-serif;");
-
-    if (I18n::instance().isVietnamese()) {
-        txt->setHtml(QString::fromUtf8(R"(
-            <h2 style='color:#38BDF8; margin-top:0;'>🛡️ HỆ THỐNG PHÁT HIỆN GIAN LẬN & QUẢN TRỊ RỦI RO (PBL2)</h2>
-            <p><b>Mục tiêu cốt lõi:</b> Giám sát, phát hiện và ngăn chặn theo thời gian thực các hành vi chiếm đoạt tiền và gian lận trong thanh toán điện tử ngân hàng.</p>
-            <hr style='border: 0.5px solid #334155;'/>
-            <h3 style='color:#34D399;'>1. Quy trình xử lý giao dịch 3 bước:</h3>
-            <ul>
-                <li><b>Bước 1 - Tiếp nhận:</b> Giao dịch gửi đến mang theo số thẻ, số tiền, vị trí GPS và định danh thiết bị.</li>
-                <li><b>Bước 2 - Thẩm định kép (Hybrid Scoring):</b> Chạy song song qua <i>Động cơ Luật (Rule Engine)</i> và <i>Mô hình Học máy (Machine Learning)</i>.</li>
-                <li><b>Bước 3 - Quyết định tự động:</b>
-                    <ul>
-                        <li><span style='color:#34D399;'>🟢 APPROVE (Điểm rủi ro &lt; 30):</span> Giao dịch an toàn, tiền chuyển ngay lập tức.</li>
-                        <li><span style='color:#FBBF24;'>🟡 REVIEW (Điểm rủi ro 30 - 70):</span> Tự động đẩy vào Hàng đợi ưu tiên Max-Heap để chuyên viên ngân hàng rà soát thủ công.</li>
-                        <li><span style='color:#F87171;'>🔴 BLOCK (Điểm rủi ro &gt; 70):</span> Chặn đứng giao dịch, lập tức đóng băng thẻ để bảo vệ số dư.</li>
-                    </ul>
-                </li>
-            </ul>
-            <h3 style='color:#38BDF8;'>2. Cấu trúc Dữ liệu & Giải thuật (DSA) tự cài đặt:</h3>
-            <ul>
-                <li><b>CustomDeque (Cửa sổ trượt 60 giây):</b> Lưu trữ và dọn dẹp các giao dịch cũ hơn 60s để phát hiện quẹt thẻ liên tục (Velocity Attack).</li>
-                <li><b>CustomHashMap (Tra cứu Blacklist O(1)):</b> Bảng băm đa thức tra cứu tức thì danh sách IP và thẻ đen.</li>
-                <li><b>CustomPriorityQueue (Max-Heap):</b> Hàng đợi ưu tiên tự động sắp xếp ca rủi ro nghiêm trọng nhất lên đỉnh bảng cho điều tra viên.</li>
-            </ul>
-            <h3 style='color:#818CF8;'>3. Cách thử nghiệm nhanh (Demo):</h3>
-            <p>Sử dụng 3 nút bấm ở thanh đáy Dashboard để quan sát hệ thống phản ứng với các kịch bản thực tế.</p>
-        )"));
-    } else {
-        txt->setHtml(R"(
-            <h2 style='color:#38BDF8; margin-top:0;'>🛡️ PAYMENT FRAUD DETECTION & RISK MANAGEMENT (PBL2)</h2>
-            <p><b>Core Mission:</b> Real-time monitoring, detection, and prevention of fraudulent activities in electronic payment and digital banking systems.</p>
-            <hr style='border: 0.5px solid #334155;'/>
-            <h3 style='color:#34D399;'>1. 3-Step Real-time Evaluation Pipeline:</h3>
-            <ul>
-                <li><b>Step 1 - Ingestion:</b> Captures card number, amount, geographic coordinates, and device fingerprint.</li>
-                <li><b>Step 2 - Dual Analysis:</b> Simultaneously evaluated through an <i>Expert Rule Engine</i> and a <i>Native Machine Learning Model</i>.</li>
-                <li><b>Step 3 - Automated Decision:</b>
-                    <ul>
-                        <li><span style='color:#34D399;'>🟢 APPROVE (Risk Score &lt; 30):</span> Transaction is safe and processed immediately.</li>
-                        <li><span style='color:#FBBF24;'>🟡 REVIEW (Risk Score 30 - 70):</span> Automatically inserted into the Max-Heap review queue for manual triage.</li>
-                        <li><span style='color:#F87171;'>🔴 BLOCK (Risk Score &gt; 70):</span> Immediately declined and card is frozen to protect account balance.</li>
-                    </ul>
-                </li>
-            </ul>
-            <h3 style='color:#38BDF8;'>2. Custom Data Structures & Algorithms (DSA):</h3>
-            <ul>
-                <li><b>CustomDeque (60s Sliding Window):</b> Tracks transaction timestamps to detect repetitive velocity attacks.</li>
-                <li><b>CustomHashMap (O(1) Blacklist Lookup):</b> Polynomial hash table for instant IP and card blacklisting.</li>
-                <li><b>CustomPriorityQueue (Max-Heap):</b> Automatically sorts highest-risk incidents to the top for fraud analysts.</li>
-            </ul>
-            <h3 style='color:#818CF8;'>3. How to Test (Demo):</h3>
-            <p>Use the 3 one-click scenario buttons at the bottom of the Dashboard to observe real-time engine decisions.</p>
-        )");
+// ============================================================================
+// PAGE 3 SLOTS (Blacklist)
+// ============================================================================
+void MainWindow::refreshBlacklistTables() {
+    tableBlacklistIp_->setRowCount(0);
+    for (const auto& e : state_.blacklistIps) {
+        const int r = tableBlacklistIp_->rowCount();
+        tableBlacklistIp_->insertRow(r);
+        tableBlacklistIp_->setItem(r, 0, makeItem(e.value, Qt::AlignVCenter | Qt::AlignLeft, QColor(NeonTheme::NEON_CRIMSON), true, true));
+        tableBlacklistIp_->setItem(r, 1, makeItem(e.status, Qt::AlignCenter, QColor(NeonTheme::NEON_AMBER), true, true));
     }
 
-    auto *btnClose = new QPushButton(I18n::instance().t(QString::fromUtf8("Đóng"), "Close"), &dlg);
-    btnClose->setCursor(Qt::PointingHandCursor);
-    btnClose->setFixedHeight(34);
-    btnClose->setStyleSheet("background-color: #0284C7; color: white; font-weight: bold; border-radius: 6px; border: none; font-size: 12px;");
-    connect(btnClose, &QPushButton::clicked, &dlg, &QDialog::accept);
+    tableBlacklistCard_->setRowCount(0);
+    for (const auto& e : state_.blacklistCards) {
+        const int r = tableBlacklistCard_->rowCount();
+        tableBlacklistCard_->insertRow(r);
+        tableBlacklistCard_->setItem(r, 0, makeItem(e.value, Qt::AlignVCenter | Qt::AlignLeft, QColor(NeonTheme::NEON_CRIMSON), true, true));
+        tableBlacklistCard_->setItem(r, 1, makeItem(e.status, Qt::AlignCenter, QColor(NeonTheme::NEON_AMBER), true, true));
+    }
+}
 
-    lay->addWidget(txt);
-    lay->addWidget(btnClose);
-    dlg.exec();
+void MainWindow::handleAddBlacklistEntry() {
+    const QString val = txtBlacklistValue_->text().trimmed();
+    if (val.isEmpty()) return;
+    if (cmbBlacklistType_->currentIndex() == 0) {
+        state_.addAndSaveBlacklist("IP", val);
+    } else {
+        state_.addAndSaveBlacklist("CARD", val);
+    }
+    txtBlacklistValue_->clear();
+    refreshBlacklistTables();
+}
+
+// ============================================================================
+// DIALOGS & I18N
+// ============================================================================
+void MainWindow::showAboutDialog() {
+    QMessageBox::information(
+        this,
+        TR("btn_about"),
+        "PBL2 — EPFD-RAS (Electronic Payment Fraud Detection & Risk Administration System)\n\n"
+        "• Platform: C++17 + Qt6 Widgets (Qt6::Widgets, Qt6::Core, Qt6::Gui)\n"
+        "• Risk Fusion: 0.5 × RuleScore + 0.4 × MLScore + 0.1 × ProfileScore\n"
+        "• Active Rules (4): VelocityRule, HighAmountRule, BlacklistRule, DeviceRiskRule\n"
+        "• ML Predictor: Native C++ Logistic Regression (data/model_weights.json)\n"
+        "• Data Structures: Deque (60s Sliding Window), PriorityQueue (Max-Heap)");
 }
 
 void MainWindow::showDemoScenariosDialog() {
     QDialog dlg(this);
-    dlg.setWindowTitle(I18n::instance().t(
-        QString::fromUtf8("PBL2: Trung tâm Kịch bản Demo Kiểm thử"),
-        "PBL2: Interactive Demo Scenarios Center"
-    ));
-    dlg.setFixedSize(720, 530);
-    dlg.setStyleSheet("background-color: #0F172A; color: #F8FAFC;");
+    dlg.setWindowTitle(TR("nav_demo"));
+    dlg.setMinimumWidth(460);
 
-    auto *lay = new QVBoxLayout(&dlg);
-    lay->setContentsMargins(24, 20, 24, 20);
-    lay->setSpacing(14);
+    auto* vl = new QVBoxLayout(&dlg);
+    vl->setContentsMargins(18, 16, 18, 16);
+    vl->setSpacing(10);
 
-    // Tiêu đề & mô tả
-    auto *lblTitle = new QLabel(I18n::instance().t(
-        QString::fromUtf8("⚡ TRUNG TÂM KỊCH BẢN DEMO KIỂM THỬ THỜI GIAN THỰC"),
-        "⚡ REAL-TIME INTERACTIVE DEMO SCENARIOS"
-    ), &dlg);
-    lblTitle->setStyleSheet("color: #38BDF8; font-size: 15px; font-weight: bold;");
-    lay->addWidget(lblTitle);
+    auto* title = new QLabel(TR("scen_bar_title"), &dlg);
+    title->setProperty("role", "sectionTitle");
+    vl->addWidget(title);
 
-    auto *lblDesc = new QLabel(I18n::instance().t(
-        QString::fromUtf8("Hệ thống tích hợp 3 kịch bản thực tế mô phỏng hành vi gian lận thanh toán điện tử. "
-                          "Hãy chọn một kịch bản dưới đây để kích hoạt luồng đánh giá tự chủ (Rule Engine + Machine Learning):"),
-        "The system provides 3 real-world test scenarios simulating payment fraud patterns. "
-        "Select a scenario below to trigger real-time evaluation (Rule Engine + Machine Learning):"
-    ), &dlg);
-    lblDesc->setWordWrap(true);
-    lblDesc->setStyleSheet("color: #94A3B8; font-size: 12px; line-height: 1.4;");
-    lay->addWidget(lblDesc);
-
-    // Lambda tạo thẻ kịch bản
-    auto createScenarioCard = [&](const QString& icon, const QString& title, const QString& desc,
-                                  const QString& expected, const QString& btnText, const QString& btnStyle,
-                                  std::function<void()> onTrigger) {
-        auto *card = new QWidget(&dlg);
-        card->setStyleSheet("background-color: #131F3F; border: 1px solid #1E2D5A; border-radius: 8px;");
-        auto *cLay = new QHBoxLayout(card);
-        cLay->setContentsMargins(14, 12, 14, 12);
-        cLay->setSpacing(14);
-
-        auto *lblIcon = new QLabel(icon, card);
-        lblIcon->setFixedSize(40, 40);
-        lblIcon->setAlignment(Qt::AlignCenter);
-        lblIcon->setStyleSheet("background-color: #0B132B; border-radius: 20px; font-size: 18px; border: 1px solid #334155;");
-
-        auto *info = new QWidget(card);
-        auto *iLay = new QVBoxLayout(info);
-        iLay->setContentsMargins(0, 0, 0, 0);
-        iLay->setSpacing(3);
-
-        auto *t = new QLabel(title, info);
-        t->setStyleSheet("color: #FFFFFF; font-size: 13px; font-weight: bold;");
-        auto *d = new QLabel(desc, info);
-        d->setWordWrap(true);
-        d->setStyleSheet("color: #94A3B8; font-size: 12px; line-height: 1.4;");
-        auto *e = new QLabel(expected, info);
-        e->setStyleSheet("color: #38BDF8; font-size: 12px; font-weight: 600;");
-
-        iLay->addWidget(t);
-        iLay->addWidget(d);
-        iLay->addWidget(e);
-
-        auto *btn = new QPushButton(btnText, card);
-        btn->setCursor(Qt::PointingHandCursor);
-        btn->setFixedHeight(36);
-        btn->setFixedWidth(150);
-        btn->setStyleSheet(btnStyle);
-        connect(btn, &QPushButton::clicked, [&dlg, onTrigger]() {
+    auto addScen = [&](const QString& label, const QString& objName, int id) {
+        auto* b = new QPushButton(label, &dlg);
+        b->setObjectName(objName);
+        b->setCursor(Qt::PointingHandCursor);
+        connect(b, &QPushButton::clicked, &dlg, [this, &dlg, id]() {
             dlg.accept();
-            onTrigger();
+            navDashboard_->setChecked(true);
+            mainStack_->setCurrentIndex(0);
+            handleRunDemoScenario(id);
         });
-
-        cLay->addWidget(lblIcon);
-        cLay->addWidget(info, 1);
-        cLay->addWidget(btn);
-        return card;
+        vl->addWidget(b);
     };
 
-    // Card 1: Giao dịch bình thường
-    lay->addWidget(createScenarioCard(
-        QString::fromUtf8("✔️"),
-        I18n::instance().t(QString::fromUtf8("Kịch bản 1: Giao dịch bình thường"), "Scenario 1: Normal Transaction"),
-        I18n::instance().t(QString::fromUtf8("Alice Nguyen quẹt $45.00 tại VinMart bằng thiết bị quen thuộc."),
-                          "Alice Nguyen pays $45.00 at VinMart with familiar device."),
-        I18n::instance().t(QString::fromUtf8("▶ Dự kiến: APPROVE (Điểm rủi ro < 25)"),
-                          "▶ Expected: APPROVE (Risk score < 25)"),
-        I18n::instance().t(QString::fromUtf8("▶ Chạy kịch bản 1"), "▶ Run Scenario 1"),
-        "background-color: #064E3B; color: #34D399; font-weight: bold; border-radius: 6px; border: 1px solid #059669; font-size: 12px;",
-        [this]() { handleTriggerNormalScenario(); }
-    ));
-
-    // Card 2: Tần suất cao (Velocity)
-    lay->addWidget(createScenarioCard(
-        QString::fromUtf8("🛡️"),
-        I18n::instance().t(QString::fromUtf8("Kịch bản 2: Tần suất cao (Velocity Burst)"), "Scenario 2: Velocity Burst Attack"),
-        I18n::instance().t(QString::fromUtf8("Tài khoản Bob Tran phát sinh 4 giao dịch dồn dập trong 60 giây."),
-                          "Bob Tran account fires 4 rapid transactions within 60 seconds."),
-        I18n::instance().t(QString::fromUtf8("▶ Dự kiến: BLOCK (Kích hoạt VelocityRule)"),
-                          "▶ Expected: BLOCK (Triggers VelocityRule)"),
-        I18n::instance().t(QString::fromUtf8("⚡ Chạy kịch bản 2"), "⚡ Run Scenario 2"),
-        "background-color: #7F1D1D; color: #F87171; font-weight: bold; border-radius: 6px; border: 1px solid #DC2626; font-size: 12px;",
-        [this]() { handleTriggerVelocityScenario(); }
-    ));
-
-    // Card 3: Số tiền lớn & vị trí bất thường
-    lay->addWidget(createScenarioCard(
-        QString::fromUtf8("⚠️"),
-        I18n::instance().t(QString::fromUtf8("Kịch bản 3: Số tiền lớn & Vị trí bất thường"), "Scenario 3: High Amount & Unusual IP"),
-        I18n::instance().t(QString::fromUtf8("Charlie Le quẹt $8,200.00 tại Casino Paris từ IP nước ngoài."),
-                          "Charlie Le transacts $8,200.00 at Casino Paris from foreign IP."),
-        I18n::instance().t(QString::fromUtf8("▶ Dự kiến: REVIEW (Đưa vào Hàng đợi rủi ro)"),
-                          "▶ Expected: REVIEW (Enters Risk Review Queue)"),
-        I18n::instance().t(QString::fromUtf8("⚠️ Chạy kịch bản 3"), "⚠️ Run Scenario 3"),
-        "background-color: #78350F; color: #FCD34D; font-weight: bold; border-radius: 6px; border: 1px solid #D97706; font-size: 12px;",
-        [this]() { handleTriggerHighAmountScenario(); }
-    ));
-
-    lay->addStretch();
-
-    auto *btnBottomClose = new QPushButton(I18n::instance().t(QString::fromUtf8("Đóng"), "Close"), &dlg);
-    btnBottomClose->setCursor(Qt::PointingHandCursor);
-    btnBottomClose->setFixedHeight(34);
-    btnBottomClose->setStyleSheet("background-color: #334155; color: white; font-weight: bold; border-radius: 6px; border: none; font-size: 12px;");
-    connect(btnBottomClose, &QPushButton::clicked, &dlg, &QDialog::reject);
-    lay->addWidget(btnBottomClose);
+    addScen(TR("scen_1_title") + "\n" + TR("scen_1_sub"), "btnScenarioNormal", 1);
+    addScen(TR("scen_2_title") + "\n" + TR("scen_2_sub"), "btnScenarioVelocity", 2);
+    addScen(TR("scen_3_title") + "\n" + TR("scen_3_sub"), "btnScenarioHighAmount", 3);
 
     dlg.exec();
+}
+
+void MainWindow::handleLanguageToggle() {
+    I18n::instance().toggleLanguage();
+}
+
+void MainWindow::retranslateUi() {
+    const bool isVi = (I18n::instance().language() == Language::VIETNAMESE);
+
+    lblAppSub_->setText(TR("app_subtitle"));
+    txtSearch_->setPlaceholderText(TR("ph_search"));
+    btnAbout_->setText(TR("btn_about"));
+    btnLang_->setText(isVi ? "🌐 VI / EN" : "🌐 EN / VI");
+    lblEngineStatus_->setText(TR("engine_ready"));
+    actLogout_->setText(TR("menu_logout"));
+
+    navDashboard_->setText("◈  " + TR("nav_dashboard"));
+    navCustomers_->setText("👥  " + TR("nav_customers"));
+    navRiskEngine_->setText("⚡  " + TR("nav_risk_engine"));
+    navBlacklist_->setText("🛡  " + TR("nav_blacklist"));
+    navMlData_->setText("◎  " + TR("nav_ml_data"));
+    navDemoBtn_->setText("▶  " + TR("nav_demo"));
+
+    // Page 0
+    lblPipe1Title_->setText(TR("pipe_s1_title"));
+    lblPipe1Desc_->setText(TR("pipe_s1_desc"));
+    lblPipe2Title_->setText(TR("pipe_s2_title"));
+    lblPipe2Desc_->setText(TR("pipe_s2_desc"));
+    lblPipe3Title_->setText(TR("pipe_s3_title"));
+
+    lblKpiTotalTitle_->setText(TR("kpi_total"));
+    lblKpiApproveTitle_->setText(TR("kpi_approve"));
+    lblKpiReviewTitle_->setText(TR("kpi_review"));
+    lblKpiBlockTitle_->setText(TR("kpi_block"));
+
+    lblTrendTitle_->setText(TR("chart_trend_title"));
+    lblDonutTitle_->setText(TR("chart_donut_title"));
+
+    const int curDayIdx = std::max(0, cmbDays_->currentIndex());
+    cmbDays_->blockSignals(true);
+    cmbDays_->clear();
+    cmbDays_->addItems({TR("days_7"), TR("days_30")});
+    cmbDays_->setCurrentIndex(curDayIdx);
+    cmbDays_->blockSignals(false);
+    handleDaysFilterChanged(curDayIdx);
+
+    lblRecentTitle_->setText(TR("recent_title"));
+    lblRecentHint_->setText(TR("recent_hint"));
+    tableRecent_->setHorizontalHeaderLabels({
+        TR("col_idx"), TR("col_tx_id"), TR("col_time"), TR("col_amount"),
+        TR("col_velocity"), TR("col_device"), TR("col_ml_prob"),
+        TR("col_risk_score"), TR("col_decision")
+    });
+
+    lblScenTitle_->setText(TR("scen_bar_title"));
+    btnScen1_->setText(TR("scen_1_title") + "\n" + TR("scen_1_sub"));
+    btnScen2_->setText(TR("scen_2_title") + "\n" + TR("scen_2_sub"));
+    btnScen3_->setText(TR("scen_3_title") + "\n" + TR("scen_3_sub"));
+
+    // Right Panel
+    lblAlertsTitle_->setText(TR("rp_alerts_title"));
+    btnViewAllAlerts_->setText(TR("btn_view_all"));
+    lblRulesTitle_->setText(TR("rp_rules_title"));
+    for (int i = 0; i < ruleDescLabels_.size() && i < state_.rules.size(); ++i) {
+        ruleDescLabels_[i]->setText(isVi ? state_.rules[i].descVi : state_.rules[i].descEn);
+    }
+    lblMlPanelTitle_->setText(TR("rp_ml_title"));
+    lblMlLoadedBadge_->setText(TR("rp_ml_loaded"));
+
+    // Page 1
+    lblP1Title_->setText(TR("p1_title"));
+    lblP1CustHeader_->setText(TR("p1_cust_table"));
+    lblP1AcctHeader_->setText(TR("p1_acct_table"));
+    btnAddCust_->setText(TR("btn_add_cust"));
+    btnOpenAcct_->setText(TR("btn_open_acct"));
+    btnToggleKyc_->setText(TR("btn_toggle_kyc"));
+    btnChangeTier_->setText(TR("btn_change_tier"));
+    btnDeposit_->setText(TR("btn_deposit"));
+    btnWithdraw_->setText(TR("btn_withdraw"));
+    btnFreeze_->setText(TR("btn_freeze"));
+    btnUnfreeze_->setText(TR("btn_unfreeze"));
+    tableCustomers_->setHorizontalHeaderLabels(isVi
+        ? QStringList{"Mã KH", "Họ và Tên", "Email", "Số ĐT", "Địa Chỉ (City)", "Hạng Rủi Ro", "Xác Thực KYC", "Số TK Liên Kết"}
+        : QStringList{"Cust ID", "Full Name", "Email", "Phone", "City", "Risk Tier", "KYC Status", "Linked Accounts"});
+    tableCustomerLinkedAccounts_->setHorizontalHeaderLabels(isVi
+        ? QStringList{"Mã Tài Khoản", "Số Dư", "Tiền Tệ (USD)", "Trạng Thái"}
+        : QStringList{"Account ID", "Balance", "Currency (USD)", "Status"});
+
+    // Page 2
+    lblP2Title_->setText(TR("p2_title"));
+    lblP2Sub_->setText(TR("p2_sub"));
+    lblP2DetailTitle_->setText(TR("p2_detail_title"));
+    btnOverrideOk_->setText(TR("btn_override_ok"));
+    btnConfirmFraud_->setText(TR("btn_confirm_fraud"));
+    btnRefreshQueue_->setText(TR("btn_refresh_queue"));
+    tableReviewQueue_->setHorizontalHeaderLabels(isVi
+        ? QStringList{"Mã GD", "Mã KH", "Số Tiền", "Điểm Rủi Ro", "Lý Do Chính", "Hành Động Đề Xuất"}
+        : QStringList{"Tx ID", "Cust ID", "Amount", "Risk Score", "Primary Reason", "Recommended Action"});
+
+    // Page 3
+    lblP3Title_->setText(TR("p3_title"));
+    lblP3Sub_->setText(TR("p3_sub"));
+    const int blIdx = std::max(0, cmbBlacklistType_->currentIndex());
+    cmbBlacklistType_->clear();
+    cmbBlacklistType_->addItems({TR("bl_type_ip"), TR("bl_type_card")});
+    cmbBlacklistType_->setCurrentIndex(blIdx);
+    txtBlacklistValue_->setPlaceholderText(TR("ph_bl_value"));
+    btnAddBlacklist_->setText(TR("btn_add_bl"));
+    lblBlIpHeader_->setText(TR("bl_ip_table"));
+    lblBlCardHeader_->setText(TR("bl_card_table"));
+
+    // Page 4
+    lblP4Title_->setText(TR("p4_title"));
+    lblP4Sub_->setText(TR("p4_sub"));
 }

@@ -12,9 +12,11 @@ NativeMLPredictor::NativeMLPredictor() {
     bias = -2.8;
     weights.push_back(0.002);
     weights.push_back(1.45);
+    weights.push_back(0.005);
     weights.push_back(2.10);
     feature_names.push_back("amount");
     feature_names.push_back("velocity");
+    feature_names.push_back("distance");
     feature_names.push_back("device_risk");
     ready = true;
 }
