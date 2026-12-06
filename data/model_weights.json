@@ -1,5 +1,5 @@
 {
-    "description": "Calibrated Logistic Regression Weights for EPFD-RAS (Unscaled)",
+    "description": "\u0110\u00e3 hi\u1ec7u ch\u1ec9nh tr\u1ecdng s\u1ed1 m\u00f4 h\u00ecnh logistic regression (Unscaled)",
     "features": [
         "amount",
         "velocity_count",
@@ -7,11 +7,11 @@
         "is_device_risk"
     ],
     "weights": [
-        0.0064,
-        0.0,
-        0.0,
-        0.0
+        0.0017,
+        2.6776,
+        0.002,
+        6.8463
     ],
-    "bias": -9.8617,
-    "optimal_threshold": 0.9992
+    "bias": -12.7211,
+    "optimal_threshold": 0.9919
 }

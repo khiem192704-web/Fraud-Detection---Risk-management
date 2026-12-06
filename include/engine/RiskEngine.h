@@ -2,9 +2,12 @@
 #include <string>
 #include <vector>
 #include "engine/rules/IFraudRule.h"
+
 #include "engine/FeatureExtractor.h"
 #include "engine/NativeMLPredictor.h"
+
 #include "core/common/Types.h"
+
 #include "core/models/Transaction.h"
 #include "core/models/Customer.h"
 #include "core/models/RiskAssessment.h"
