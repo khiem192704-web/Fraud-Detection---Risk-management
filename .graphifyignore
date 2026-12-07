@@ -1,0 +1,5 @@
+# Exclude documentation folders, Markdown files, Office docs, and CMake build file from Graphify knowledge graph
+docs/
+*.md
+PBL2.docx
+CMakeLists.txt

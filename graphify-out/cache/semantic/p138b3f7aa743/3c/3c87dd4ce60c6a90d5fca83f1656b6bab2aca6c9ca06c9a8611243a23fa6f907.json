@@ -1,0 +1,1 @@
+{"nodes": [{"id": "data_accounts_accounts_data", "label": "accounts.txt Pipe-Delimited Account Store", "file_type": "document", "source_file": "data/accounts.txt", "source_location": "lines 1-10", "source_url": null, "captured_at": null, "author": null, "contributor": null}], "edges": [], "hyperedges": []}

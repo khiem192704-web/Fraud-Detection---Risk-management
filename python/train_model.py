@@ -129,6 +129,4 @@ def main():
     ModelExporter.export_json("data/model_weights.json", features, weights, bias, opt_thresholds[lr_model.name])
 if __name__ == "__main__":
     main()
-         
-
-
+    
