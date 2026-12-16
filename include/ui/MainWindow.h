@@ -7,12 +7,15 @@
 
 #include <QAction>
 #include <QButtonGroup>
+#include <QCheckBox>
 #include <QComboBox>
+#include <QDoubleSpinBox>
 #include <QFrame>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMainWindow>
 #include <QPushButton>
+#include <QSpinBox>
 #include <QStackedWidget>
 #include <QTableWidget>
 #include <QTextEdit>
@@ -53,12 +56,18 @@ private slots:
     void handleReviewQueueConfirmFraud();
     void refreshReviewQueueTable();
 
-    // Trang 3: Danh sách đen
+    // Trang 3: Danh sách đen & Cấu hình Luật
     void handleAddBlacklistEntry();
+    void handleRemoveBlacklistEntry();
+    void handleApplyRulePolicySettings();
+
+    // Trang 4: ML & Dataset
+    void handleReloadMlModel();
 
     // Dialog & Header
     void showAboutDialog();
     void showDemoScenariosDialog();
+    void showCustomTxDialog();
     void handleLanguageToggle();
     void retranslateUi();
 
@@ -80,6 +89,8 @@ private:
     void refreshCustomersTable();
     void refreshLinkedAccountsTable(const QString& customerId);
     void refreshBlacklistTables();
+    void refreshMlDatasetPage();
+    void promptOtpIfChallenge(TransactionRowRecord& tx);
     QString selectedCustomerId() const;
     QString selectedAccountId() const;
 
@@ -129,6 +140,7 @@ private:
     QLabel* lblTrendTitle_       = nullptr;
     QLabel* lblDonutTitle_       = nullptr;
     QComboBox* cmbDays_          = nullptr;
+    QPushButton* btnLivePulse_   = nullptr;
     TrendChartWidget* trendChart_= nullptr;
     DonutChartWidget* donutChart_= nullptr;
     QLabel* lblLegendApprove_    = nullptr;
@@ -138,11 +150,15 @@ private:
     QLabel* lblRecentTitle_      = nullptr;
     QLabel* lblRecentHint_       = nullptr;
     QTableWidget* tableRecent_   = nullptr;
+    QFrame* recentEmptyBox_      = nullptr;
+    QLabel* lblRecentEmpty_      = nullptr;
+    QPushButton* btnClearFilter_ = nullptr;
 
     QLabel* lblScenTitle_        = nullptr;
     QPushButton* btnScen1_       = nullptr;
     QPushButton* btnScen2_       = nullptr;
     QPushButton* btnScen3_       = nullptr;
+    QPushButton* btnCustomTx_    = nullptr;
 
     // Right Panel
     QLabel* lblAlertsTitle_      = nullptr;
@@ -179,20 +195,43 @@ private:
     QTableWidget* tableReviewQueue_ = nullptr;
     QTextEdit* txtReviewDetail_     = nullptr;
 
-    // Page 3 — Blacklist
+    // Page 3 — Blacklist & Rule Policy
     QLabel* lblP3Title_          = nullptr;
     QLabel* lblP3Sub_            = nullptr;
     QComboBox* cmbBlacklistType_ = nullptr;
     QLineEdit* txtBlacklistValue_= nullptr;
     QPushButton* btnAddBlacklist_= nullptr;
+    QPushButton* btnRemoveBlacklist_ = nullptr;
     QLabel* lblBlIpHeader_       = nullptr;
     QLabel* lblBlCardHeader_     = nullptr;
+    QLabel* lblBlAccHeader_      = nullptr;
     QTableWidget* tableBlacklistIp_   = nullptr;
     QTableWidget* tableBlacklistCard_ = nullptr;
+    QTableWidget* tableBlacklistAcc_  = nullptr;
+
+    QSpinBox* spnVelMax_         = nullptr;
+    QSpinBox* spnVelWin_         = nullptr;
+    QDoubleSpinBox* spnHighAmt_  = nullptr;
+    QDoubleSpinBox* spnHighMult_ = nullptr;
+    QDoubleSpinBox* spnWRules_   = nullptr;
+    QDoubleSpinBox* spnWMl_      = nullptr;
+    QDoubleSpinBox* spnWProfile_ = nullptr;
+    QLabel* lblP3VelTitle_       = nullptr;
+    QLabel* lblP3AmtTitle_       = nullptr;
+    QLabel* lblP3WTitle_         = nullptr;
+    QPushButton* btnApplyRules_  = nullptr;
 
     // Page 4 — ML & Dataset
     QLabel* lblP4Title_          = nullptr;
     QLabel* lblP4Sub_            = nullptr;
+    QLabel* lblMlEq1_            = nullptr;
+    QLabel* lblMlThreshVal_      = nullptr;
+    QLabel* lblDsTotalVal_       = nullptr;
+    QLabel* lblDsNormalVal_      = nullptr;
+    QLabel* lblDsFraudVal_       = nullptr;
+    QLabel* lblDsRateVal_        = nullptr;
+    QPushButton* btnReloadMl_    = nullptr;
+    QVector<QLabel*> mlFeatWeightLabels_;
 };
 
 #endif // EPFD_UI_MAINWINDOW_H

@@ -22,6 +22,7 @@ struct TransactionResult {
 // TransactionService: Lớp thực thi nghiệp vụ thanh toán (Business Logic Layer)
 class TransactionService {
 private:
+    std::string data_dir{"data"};
     RiskEngine risk_engine;
     DecisionEngine decision_engine;
     AccountDAL account_dal;
@@ -29,8 +30,17 @@ private:
     std::vector<Transaction> transaction_history;
     PriorityQueue<RiskAssessment> review_queue;
 
+    std::string dataFile(const std::string& filename) const;
+    void initDefaultRules();
+
 public:
     TransactionService();
+    explicit TransactionService(const std::string& data_directory);
+    TransactionService(const TransactionService&) = delete;
+    TransactionService& operator=(const TransactionService&) = delete;
+
+    void setDataDirectory(const std::string& data_directory);
+    const std::string& getDataDirectory() const { return data_dir; }
 
     // Xử lý một giao dịch với thông tin tài khoản và khách hàng truyền trực tiếp
     TransactionResult processTransaction(Transaction& tx, Account& acc, const Customer& cust);
@@ -48,6 +58,12 @@ public:
     const PriorityQueue<RiskAssessment>& getReviewQueue() const { return review_queue; }
     PriorityQueue<RiskAssessment>& getReviewQueue() { return review_queue; }
     int getReviewQueueSize() const { return review_queue.size(); }
+    void pushToReviewQueue(const RiskAssessment& assessment) { review_queue.push(assessment); }
+    bool removeFromReviewQueue(const std::string& tx_id);
+    bool resolveChallengeTransaction(Transaction& tx, bool otp_verified, RiskAssessment& assessment);
+
+    DecisionEngine& getDecisionEngine() { return decision_engine; }
+    const DecisionEngine& getDecisionEngine() const { return decision_engine; }
 
     // Truy cập các đối tượng tầng DAL
     AccountDAL& getAccountDAL() { return account_dal; }

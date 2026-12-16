@@ -45,7 +45,9 @@ Customer::Customer(
       phone_number(phone),
       home_location(location),
       risk_tier(tier),
-      baseline_risk_score(tier == CustomerRiskTier::TRUSTED ? 5.0 : (tier == CustomerRiskTier::SUSPICIOUS ? 40.0 : 10.0)),
+      baseline_risk_score(tier == CustomerRiskTier::TRUSTED ? 5.0
+                          : (tier == CustomerRiskTier::SUSPICIOUS ? 40.0
+                          : (tier == CustomerRiskTier::BANNED ? 90.0 : 10.0))),
       is_kyc_verified(isKyc) {
 }
 
@@ -111,6 +113,13 @@ void Customer::setHomeLocation(const Location& location) {
 
 void Customer::setRiskTier(CustomerRiskTier tier) {
     this->risk_tier = tier;
+    switch (tier) {
+        case CustomerRiskTier::TRUSTED:     this->baseline_risk_score = 5.0;  break;
+        case CustomerRiskTier::ESTABLISHED:
+        case CustomerRiskTier::NEW:         this->baseline_risk_score = 10.0; break;
+        case CustomerRiskTier::SUSPICIOUS:  this->baseline_risk_score = 40.0; break;
+        case CustomerRiskTier::BANNED:      this->baseline_risk_score = 90.0; break;
+    }
 }
 
 void Customer::setBaselineRiskScore(double score) {

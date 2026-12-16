@@ -4,13 +4,14 @@
 #include <chrono>
 #include <vector>
 #include <deque>
+#include <unordered_map>
 #include "core/common/Types.h"
 #include "core/models/Transaction.h"
 #include "core/models/Customer.h"
 
 class FeatureExtractor {
 private:
-    std::deque<Timestamp> sliding_window;
+    std::unordered_map<std::string, std::deque<Timestamp>> customer_windows;
     std::chrono::seconds window_duration{60}; // Cửa sổ kiểm tra mặc định: 60 giây
 
 public:
@@ -24,7 +25,7 @@ public:
 
 private:
     double extractAmount(const Transaction& tx) const;
-    double extractVelocity(const Transaction& tx);
+    double extractVelocity(const Transaction& tx, const Customer& customer);
     double extractGeoDistance(const Transaction& tx, const Customer& customer) const;
     double extractDeviceRisk(const Transaction& tx) const;
 };
