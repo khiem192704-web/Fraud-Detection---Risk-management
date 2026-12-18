@@ -6,6 +6,15 @@ RiskEngine::RiskEngine(const RiskPolicy& custom_policy) {
     this->ml_predictor.loadModel("data/model_weights.json");
 }
 
+RiskEngine::RiskEngine(const std::string& model_path, const RiskPolicy& custom_policy) {
+    this->policy = custom_policy;
+    this->ml_predictor.loadModel(model_path);
+}
+
+bool RiskEngine::reloadModel(const std::string& model_path) {
+    return this->ml_predictor.loadModel(model_path);
+}
+
 RiskEngine::~RiskEngine() {
     for (size_t i = 0; i < rules.size(); ++i) {
         delete rules[i];

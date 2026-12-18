@@ -11,6 +11,7 @@
 #include <QInputDialog>
 #include <QMenu>
 #include <QMessageBox>
+#include <QProgressBar>
 #include <QScrollArea>
 #include <QShortcut>
 #include <QSplitter>
@@ -77,6 +78,7 @@ MainWindow::MainWindow(GuiAuthAdapter* authService, QWidget* parent)
     refreshCustomersTable();
     refreshReviewQueueTable();
     refreshBlacklistTables();
+    refreshMlDatasetPage();
 
     connect(&I18n::instance(), &I18n::languageChanged, this, &MainWindow::retranslateUi);
 
@@ -413,10 +415,10 @@ QWidget* MainWindow::createDashboardPage() {
     kpiRow->addWidget(makeKpiCard("kpiCardBlock",   QColor(NeonTheme::NEON_CRIMSON), lblKpiBlockTitle_,   lblKpiBlockVal_,   sparkBlock_), 1);
     leftCol->addLayout(kpiRow);
 
-    sparkTotal_->setData({4650, 4710, 4780, 4820, 4890, 4940, 5000});
-    sparkApprove_->setData({4310, 4370, 4420, 4465, 4520, 4568, 4612});
-    sparkReview_->setData({242, 250, 248, 256, 263, 270, 276});
-    sparkBlock_->setData({98, 90, 112, 99, 107, 102, 112});
+    sparkTotal_->setData({0, 0});
+    sparkApprove_->setData({0, 0});
+    sparkReview_->setData({0, 0});
+    sparkBlock_->setData({0, 0});
 
     // 3. Hàng 2 biểu đồ (TrendChartWidget + DonutChartWidget)
     auto* chartsRow = new QHBoxLayout();
@@ -433,12 +435,25 @@ QWidget* MainWindow::createDashboardPage() {
     auto* trendHead = new QHBoxLayout();
     lblTrendTitle_ = new QLabel(trendCard);
     lblTrendTitle_->setProperty("role", "sectionTitle");
+    btnLivePulse_ = new QPushButton(trendCard);
+    btnLivePulse_->setCheckable(true);
+    btnLivePulse_->setChecked(true);
+    btnLivePulse_->setProperty("variant", "success");
+    btnLivePulse_->setCursor(Qt::PointingHandCursor);
+    connect(btnLivePulse_, &QPushButton::toggled, this, [this](bool on) {
+        trendChart_->setLivePulseEnabled(on);
+        btnLivePulse_->setText(on ? TR("pulse_on") : TR("pulse_off"));
+        btnLivePulse_->setProperty("variant", on ? "success" : "ghost");
+        btnLivePulse_->style()->unpolish(btnLivePulse_);
+        btnLivePulse_->style()->polish(btnLivePulse_);
+    });
     cmbDays_ = new QComboBox(trendCard);
-    cmbDays_->setFixedWidth(138);
+    cmbDays_->setFixedWidth(182);
     connect(cmbDays_, QOverload<int>::of(&QComboBox::currentIndexChanged),
             this, &MainWindow::handleDaysFilterChanged);
     trendHead->addWidget(lblTrendTitle_);
     trendHead->addStretch();
+    trendHead->addWidget(btnLivePulse_);
     trendHead->addWidget(cmbDays_);
     tcLayout->addLayout(trendHead);
 
@@ -512,6 +527,22 @@ QWidget* MainWindow::createDashboardPage() {
     tableRecent_->setColumnWidth(7, 94);
     connect(tableRecent_, &QTableWidget::cellClicked, this, &MainWindow::handleRecentTableClicked);
     recLayout->addWidget(tableRecent_);
+
+    recentEmptyBox_ = new QFrame(recentCard);
+    recentEmptyBox_->setProperty("subcard", true);
+    auto* emptyL = new QHBoxLayout(recentEmptyBox_);
+    emptyL->setContentsMargins(16, 14, 16, 14);
+    lblRecentEmpty_ = new QLabel(recentEmptyBox_);
+    lblRecentEmpty_->setProperty("role", "subtitle");
+    btnClearFilter_ = new QPushButton(recentEmptyBox_);
+    btnClearFilter_->setProperty("variant", "ghost");
+    btnClearFilter_->setCursor(Qt::PointingHandCursor);
+    connect(btnClearFilter_, &QPushButton::clicked, this, [this]() { txtSearch_->clear(); });
+    emptyL->addWidget(lblRecentEmpty_, 1);
+    emptyL->addWidget(btnClearFilter_);
+    recentEmptyBox_->setVisible(false);
+    recLayout->addWidget(recentEmptyBox_);
+
     leftCol->addWidget(recentCard);
 
     // 5. Thanh kích hoạt 3 Kịch bản Demo nhanh
@@ -552,9 +583,15 @@ QWidget* MainWindow::createBottomScenarioBar() {
     btnScen3_->setCursor(Qt::PointingHandCursor);
     connect(btnScen3_, &QPushButton::clicked, this, [this]() { handleRunDemoScenario(3); });
 
+    btnCustomTx_ = new QPushButton(card);
+    btnCustomTx_->setProperty("variant", "primary");
+    btnCustomTx_->setCursor(Qt::PointingHandCursor);
+    connect(btnCustomTx_, &QPushButton::clicked, this, &MainWindow::showCustomTxDialog);
+
     row->addWidget(btnScen1_, 1);
     row->addWidget(btnScen2_, 1);
     row->addWidget(btnScen3_, 1);
+    row->addWidget(btnCustomTx_, 1);
     vl->addLayout(row);
     return card;
 }
@@ -907,20 +944,25 @@ QWidget* MainWindow::createBlacklistPage() {
     connect(btnAddBlacklist_, &QPushButton::clicked, this, &MainWindow::handleAddBlacklistEntry);
     connect(txtBlacklistValue_, &QLineEdit::returnPressed, this, &MainWindow::handleAddBlacklistEntry);
 
+    btnRemoveBlacklist_ = new QPushButton(formCard);
+    btnRemoveBlacklist_->setCursor(Qt::PointingHandCursor);
+    connect(btnRemoveBlacklist_, &QPushButton::clicked, this, &MainWindow::handleRemoveBlacklistEntry);
+
     fl->addWidget(cmbBlacklistType_);
     fl->addWidget(txtBlacklistValue_, 1);
     fl->addWidget(btnAddBlacklist_);
+    fl->addWidget(btnRemoveBlacklist_);
     vl->addWidget(formCard);
 
-    // 2 Bảng song song: IP Address & Card Number
+    // 3 Bảng song song: IP Address, Card Number & Account ID
     auto* tablesRow = new QHBoxLayout();
-    tablesRow->setSpacing(14);
+    tablesRow->setSpacing(12);
 
     auto* ipCard = new QFrame(page);
     ipCard->setProperty("card", true);
     auto* ipl = new QVBoxLayout(ipCard);
-    ipl->setContentsMargins(14, 12, 14, 12);
-    ipl->setSpacing(8);
+    ipl->setContentsMargins(12, 10, 12, 10);
+    ipl->setSpacing(6);
     lblBlIpHeader_ = new QLabel(ipCard);
     lblBlIpHeader_->setProperty("role", "sectionTitle");
     tableBlacklistIp_ = new QTableWidget(ipCard);
@@ -931,8 +973,8 @@ QWidget* MainWindow::createBlacklistPage() {
     auto* cardPanel = new QFrame(page);
     cardPanel->setProperty("card", true);
     auto* cpl = new QVBoxLayout(cardPanel);
-    cpl->setContentsMargins(14, 12, 14, 12);
-    cpl->setSpacing(8);
+    cpl->setContentsMargins(12, 10, 12, 10);
+    cpl->setSpacing(6);
     lblBlCardHeader_ = new QLabel(cardPanel);
     lblBlCardHeader_->setProperty("role", "sectionTitle");
     tableBlacklistCard_ = new QTableWidget(cardPanel);
@@ -940,9 +982,106 @@ QWidget* MainWindow::createBlacklistPage() {
     cpl->addWidget(lblBlCardHeader_);
     cpl->addWidget(tableBlacklistCard_, 1);
 
+    auto* accPanel = new QFrame(page);
+    accPanel->setProperty("card", true);
+    auto* apl = new QVBoxLayout(accPanel);
+    apl->setContentsMargins(12, 10, 12, 10);
+    apl->setSpacing(6);
+    lblBlAccHeader_ = new QLabel(accPanel);
+    lblBlAccHeader_->setProperty("role", "sectionTitle");
+    tableBlacklistAcc_ = new QTableWidget(accPanel);
+    configureNeonTable(tableBlacklistAcc_, {"Account ID", "Status"});
+    apl->addWidget(lblBlAccHeader_);
+    apl->addWidget(tableBlacklistAcc_, 1);
+
     tablesRow->addWidget(ipCard, 1);
     tablesRow->addWidget(cardPanel, 1);
+    tablesRow->addWidget(accPanel, 1);
     vl->addLayout(tablesRow, 1);
+
+    // Cấu hình ngưỡng Rules & RiskPolicy chia thành 3 nhóm trực quan
+    auto* policyRow = new QHBoxLayout();
+    policyRow->setSpacing(12);
+
+    auto makePolicyGroup = [&](QLabel*& titleLbl) -> std::pair<QFrame*, QHBoxLayout*> {
+        auto* card = new QFrame(page);
+        card->setProperty("card", true);
+        auto* vlGroup = new QVBoxLayout(card);
+        vlGroup->setContentsMargins(12, 10, 12, 10);
+        vlGroup->setSpacing(6);
+        titleLbl = new QLabel(card);
+        titleLbl->setProperty("role", "cardTitle");
+        vlGroup->addWidget(titleLbl);
+        auto* rowL = new QHBoxLayout();
+        rowL->setSpacing(10);
+        vlGroup->addLayout(rowL);
+        return {card, rowL};
+    };
+
+    auto addField = [](QFrame* parentCard, QHBoxLayout* rowL, const QString& lbl, QWidget* w) {
+        auto* col = new QVBoxLayout();
+        col->setSpacing(2);
+        auto* l = new QLabel(lbl, parentCard);
+        l->setProperty("role", "muted");
+        col->addWidget(l);
+        col->addWidget(w);
+        rowL->addLayout(col);
+    };
+
+    auto [velCard, velL] = makePolicyGroup(lblP3VelTitle_);
+    spnVelMax_ = new QSpinBox(velCard);
+    spnVelMax_->setRange(1, 50);
+    spnVelMax_->setValue(state_.velocityRule() ? state_.velocityRule()->getMaxTransactions() : 5);
+    addField(velCard, velL, "Max Tx", spnVelMax_);
+
+    spnVelWin_ = new QSpinBox(velCard);
+    spnVelWin_->setRange(10, 600);
+    spnVelWin_->setValue(state_.velocityRule() ? state_.velocityRule()->getWindowSeconds() : 60);
+    addField(velCard, velL, "Window (s)", spnVelWin_);
+    policyRow->addWidget(velCard, 1);
+
+    auto [amtCard, amtL] = makePolicyGroup(lblP3AmtTitle_);
+    spnHighAmt_ = new QDoubleSpinBox(amtCard);
+    spnHighAmt_->setRange(100.0, 1000000.0);
+    spnHighAmt_->setDecimals(0);
+    spnHighAmt_->setValue(state_.highAmountRule() ? state_.highAmountRule()->getMaxAmountThreshold() : 3000.0);
+    addField(amtCard, amtL, "Limit ($)", spnHighAmt_);
+
+    spnHighMult_ = new QDoubleSpinBox(amtCard);
+    spnHighMult_->setRange(1.5, 20.0);
+    spnHighMult_->setSingleStep(0.5);
+    spnHighMult_->setValue(state_.highAmountRule() ? state_.highAmountRule()->getMultiplierThreshold() : 3.0);
+    addField(amtCard, amtL, "Multiplier (x)", spnHighMult_);
+    policyRow->addWidget(amtCard, 1);
+
+    auto [wCard, wL] = makePolicyGroup(lblP3WTitle_);
+    const auto& pol = state_.txService_.getRiskEngine().getPolicy();
+    spnWRules_ = new QDoubleSpinBox(wCard);
+    spnWRules_->setRange(0.0, 1.0);
+    spnWRules_->setSingleStep(0.05);
+    spnWRules_->setValue(pol.weight_rules);
+    addField(wCard, wL, "w_rules", spnWRules_);
+
+    spnWMl_ = new QDoubleSpinBox(wCard);
+    spnWMl_->setRange(0.0, 1.0);
+    spnWMl_->setSingleStep(0.05);
+    spnWMl_->setValue(pol.weight_ml);
+    addField(wCard, wL, "w_ml", spnWMl_);
+
+    spnWProfile_ = new QDoubleSpinBox(wCard);
+    spnWProfile_->setRange(0.0, 1.0);
+    spnWProfile_->setSingleStep(0.05);
+    spnWProfile_->setValue(pol.weight_profile);
+    addField(wCard, wL, "w_profile", spnWProfile_);
+
+    btnApplyRules_ = new QPushButton(wCard);
+    btnApplyRules_->setProperty("variant", "primary");
+    btnApplyRules_->setCursor(Qt::PointingHandCursor);
+    connect(btnApplyRules_, &QPushButton::clicked, this, &MainWindow::handleApplyRulePolicySettings);
+    wL->addWidget(btnApplyRules_, 0, Qt::AlignBottom);
+    policyRow->addWidget(wCard, 2);
+
+    vl->addLayout(policyRow);
 
     return page;
 }
@@ -984,9 +1123,50 @@ QWidget* MainWindow::createMlDatasetPage() {
     };
 
     statsRow->addWidget(makeMetric("Algorithm", "Logistic Regression (C++17)", NeonTheme::NEON_CYAN), 1);
-    statsRow->addWidget(makeMetric("Weights Source", state_.mlWeights.modelPath, NeonTheme::NEON_EMERALD), 1);
-    statsRow->addWidget(makeMetric("Feature Vector", "4 Core Features + Bias", NeonTheme::NEON_AMBER), 1);
+    statsRow->addWidget(makeMetric("Weights Source", state_.mlModelPath(), NeonTheme::NEON_EMERALD), 1);
+    auto* threshCard = new QFrame(page);
+    threshCard->setProperty("card", true);
+    {
+        auto* l = new QVBoxLayout(threshCard);
+        l->setContentsMargins(16, 14, 16, 14);
+        l->setSpacing(6);
+        auto* lt = new QLabel("Optimal Threshold (JSON)", threshCard);
+        lt->setProperty("role", "subtitle");
+        lblMlThreshVal_ = new QLabel(QString::number(state_.mlOptimalThreshold(), 'f', 4), threshCard);
+        lblMlThreshVal_->setStyleSheet(QString("color: %1; font-family: 'JetBrains Mono', Consolas; font-size: 16px; font-weight: 800;").arg(NeonTheme::NEON_AMBER));
+        l->addWidget(lt);
+        l->addWidget(lblMlThreshVal_);
+    }
+    statsRow->addWidget(threshCard, 1);
     vl->addLayout(statsRow);
+
+    // Thẻ Thống kê Dataset thật (transactions.csv)
+    auto* dsRow = new QHBoxLayout();
+    dsRow->setSpacing(12);
+    auto makeDsCard = [&](const QString& label, QLabel*& valOut, const QString& colorHex) -> QFrame* {
+        auto* c = new QFrame(page);
+        c->setProperty("subcard", true);
+        auto* l = new QVBoxLayout(c);
+        l->setContentsMargins(14, 10, 14, 10);
+        l->setSpacing(4);
+        auto* lt = new QLabel(label, c);
+        lt->setProperty("role", "muted");
+        valOut = new QLabel("0", c);
+        valOut->setStyleSheet(QString("color: %1; font-family: 'JetBrains Mono', Consolas; font-size: 16px; font-weight: 800;").arg(colorHex));
+        l->addWidget(lt);
+        l->addWidget(valOut);
+        return c;
+    };
+    dsRow->addWidget(makeDsCard("Dataset Rows (CSV)", lblDsTotalVal_, NeonTheme::NEON_CYAN), 1);
+    dsRow->addWidget(makeDsCard("Normal Rows", lblDsNormalVal_, NeonTheme::NEON_EMERALD), 1);
+    dsRow->addWidget(makeDsCard("Fraud / Blocked Rows", lblDsFraudVal_, NeonTheme::NEON_CRIMSON), 1);
+    dsRow->addWidget(makeDsCard("Fraud Rate", lblDsRateVal_, NeonTheme::NEON_AMBER), 1);
+    btnReloadMl_ = new QPushButton("Reload Model & CSV", page);
+    btnReloadMl_->setProperty("variant", "primary");
+    btnReloadMl_->setCursor(Qt::PointingHandCursor);
+    connect(btnReloadMl_, &QPushButton::clicked, this, &MainWindow::handleReloadMlModel);
+    dsRow->addWidget(btnReloadMl_);
+    vl->addLayout(dsRow);
 
     // Thẻ Công thức Sigmoid & Trọng số
     auto* formulaCard = new QFrame(page);
@@ -1005,27 +1185,20 @@ QWidget* MainWindow::createMlDatasetPage() {
     fbl->setContentsMargins(14, 12, 14, 12);
     fbl->setSpacing(6);
 
-    auto* eq1 = new QLabel(
-        QString("z = %1 + (%2 · amount) + (%3 · velocity_count) + (%4 · geo_distance_km) + (%5 · is_device_risk)")
-            .arg(state_.mlWeights.bias, 0, 'f', 2)
-            .arg(state_.mlWeights.wAmount, 0, 'f', 5)
-            .arg(state_.mlWeights.wVelocity, 0, 'f', 2)
-            .arg(state_.mlWeights.wDistance, 0, 'f', 5)
-            .arg(state_.mlWeights.wDeviceRisk, 0, 'f', 2),
-        fBox);
-    eq1->setProperty("role", "mono");
-    eq1->setWordWrap(true);
+    lblMlEq1_ = new QLabel(fBox);
+    lblMlEq1_->setProperty("role", "mono");
+    lblMlEq1_->setWordWrap(true);
 
     auto* eq2 = new QLabel("P(fraud) = 1 / (1 + exp(-z))    |    RiskScore = 0.5 · RuleScore + 0.4 · (P · 100) + 0.1 · ProfileScore", fBox);
     eq2->setStyleSheet("color: #00FF9D; font-family: 'JetBrains Mono', Consolas; font-size: 12px; font-weight: 700;");
     eq2->setWordWrap(true);
 
-    fbl->addWidget(eq1);
+    fbl->addWidget(lblMlEq1_);
     fbl->addWidget(eq2);
     fl->addWidget(fBox);
     vl->addWidget(formulaCard);
 
-    // 4 Đặc trưng thực tế từ FeatureExtractor
+    // 4 Đặc trưng thực tế từ FeatureExtractor + NativeMLPredictor
     auto* featCard = new QFrame(page);
     featCard->setProperty("card", true);
     auto* fcl = new QVBoxLayout(featCard);
@@ -1038,18 +1211,15 @@ QWidget* MainWindow::createMlDatasetPage() {
 
     auto* grid = new QGridLayout();
     grid->setSpacing(12);
-    struct FeatMeta { QString name; QString weight; QString desc; };
+    struct FeatMeta { QString name; QString desc; };
     const QVector<FeatMeta> feats = {
-        {"amount",          QString("w = %1").arg(state_.mlWeights.wAmount, 0, 'f', 5),
-         "Giá trị giao dịch tính bằng USD. Giao dịch vượt ngưỡng lớn làm tăng mạnh log-odds gian lận."},
-        {"velocity_count",  QString("w = %1").arg(state_.mlWeights.wVelocity, 0, 'f', 2),
-         "Số lượng giao dịch trong cửa sổ trượt 60 giây (Deque sliding window)."},
-        {"geo_distance_km", QString("w = %1").arg(state_.mlWeights.wDistance, 0, 'f', 5),
-         "Khoảng cách địa lý tính theo công thức Haversine giữa vị trí hiện tại và lịch sử gần nhất."},
-        {"is_device_risk",  QString("w = %1").arg(state_.mlWeights.wDeviceRisk, 0, 'f', 2),
-         "Cờ nhị phân (0/1) đánh dấu máy ảo (is_virtual) hoặc thiết bị có dấu hiệu tấn công (is_hacker)."}
+        {"amount",          "Giá trị giao dịch tính bằng USD. Giao dịch vượt ngưỡng lớn làm tăng mạnh log-odds gian lận."},
+        {"velocity_count",  "Số lượng giao dịch trong cửa sổ trượt 60 giây (Deque sliding window)."},
+        {"geo_distance_km", "Khoảng cách địa lý tính theo công thức Haversine giữa vị trí hiện tại và lịch sử gần nhất."},
+        {"is_device_risk",  "Cờ nhị phân (0/1) đánh dấu máy ảo (is_virtual) hoặc thiết bị có dấu hiệu tấn công (is_hacker)."}
     };
 
+    mlFeatWeightLabels_.clear();
     for (int i = 0; i < feats.size(); ++i) {
         auto* fc = new QFrame(featCard);
         fc->setProperty("subcard", true);
@@ -1060,8 +1230,9 @@ QWidget* MainWindow::createMlDatasetPage() {
         auto* top = new QHBoxLayout();
         auto* n = new QLabel(feats[i].name, fc);
         n->setProperty("badge", "feature");
-        auto* w = new QLabel(feats[i].weight, fc);
+        auto* w = new QLabel("w = 0", fc);
         w->setProperty("role", "monoValue");
+        mlFeatWeightLabels_.push_back(w);
         top->addWidget(n);
         top->addStretch();
         top->addWidget(w);
@@ -1104,25 +1275,67 @@ void MainWindow::refreshDashboardWidgets() {
                                  .arg(100.0 * state_.countBlocked / total, 0, 'f', 1));
 
     bellBtn_->setText(QString("🔔 %1").arg(state_.priorityAlerts.size()));
+
+    // Cập nhật Sparklines từ dữ liệu thật theo ngày trong state_.dailyCounts
+    if (!state_.dailyCounts.isEmpty()) {
+        QVector<double> sTotal, sApp, sRev, sBlk;
+        int cumTotal = 0, cumApp = 0, cumRev = 0, cumBlk = 0;
+        const auto keys = state_.dailyCounts.keys();
+        const int startIdx = std::max(0, static_cast<int>(keys.size()) - 7);
+        for (int i = startIdx; i < keys.size(); ++i) {
+            const auto& p = state_.dailyCounts[keys[i]];
+            cumApp += p.first;
+            cumRev += p.second;
+            cumTotal += p.first + p.second;
+            sTotal.push_back(cumTotal);
+            sApp.push_back(cumApp);
+            sRev.push_back(cumRev);
+            sBlk.push_back(std::max(0, p.second));
+        }
+        if (sTotal.size() == 1) {
+            sTotal.prepend(0); sApp.prepend(0); sRev.prepend(0); sBlk.prepend(0);
+        }
+        sparkTotal_->setData(sTotal);
+        sparkApprove_->setData(sApp);
+        sparkReview_->setData(sRev);
+        sparkBlock_->setData(sBlk);
+    }
+
     handleDaysFilterChanged(cmbDays_->currentIndex());
 }
 
 void MainWindow::handleDaysFilterChanged(int index) {
     const bool isVi = (I18n::instance().language() == Language::VIETNAMESE);
     trendChart_->setLegendLabels(isVi ? "Hợp lệ" : "Valid", isVi ? "Đáng ngờ" : "Suspicious");
-    if (index == 1) {
-        trendChart_->setSeries(
-            {"W1", "W2", "W3", "W4", "Now"},
-            {1080, 1140, 1190, 1210, static_cast<double>(state_.countApproved / 4)},
-            {82, 96, 74, 88, static_cast<double>((state_.countReview + state_.countBlocked) / 4)}
-        );
+    QStringList labels;
+    QVector<double> validSeries, suspSeries;
+
+    if (index <= 0 && !state_.waveBuckets.isEmpty()) {
+        // Nhịp sóng dao động theo 24 cửa sổ giao dịch liên tiếp (Dual-Axis rõ nét)
+        trendChart_->setDualAxisEnabled(true);
+        for (const auto& wb : state_.waveBuckets) {
+            labels << wb.label;
+            validSeries.push_back(wb.validCount);
+            suspSeries.push_back(wb.suspiciousCount);
+        }
     } else {
-        trendChart_->setSeries(
-            {"D-6", "D-5", "D-4", "D-3", "D-2", "D-1", "Today"},
-            {610, 645, 632, 680, 672, 695, 710 + (state_.countApproved - 4612) * 12.0},
-            {42, 51, 38, 60, 54, 49, 58 + (state_.countReview + state_.countBlocked - 388) * 14.0}
-        );
+        trendChart_->setDualAxisEnabled(true);
+        const int maxPoints = (index == 2) ? 30 : 7;
+        const auto keys = state_.dailyCounts.keys();
+        const int startIdx = std::max(0, static_cast<int>(keys.size()) - maxPoints);
+        for (int i = startIdx; i < keys.size(); ++i) {
+            labels << keys[i].toString("MM-dd");
+            const auto& p = state_.dailyCounts[keys[i]];
+            validSeries.push_back(p.first);
+            suspSeries.push_back(p.second);
+        }
     }
+    if (labels.size() < 2) {
+        labels = {"Start", "Now"};
+        validSeries = {0.0, static_cast<double>(state_.countApproved)};
+        suspSeries = {0.0, static_cast<double>(state_.countReview + state_.countBlocked)};
+    }
+    trendChart_->setSeries(labels, validSeries, suspSeries);
 }
 
 void MainWindow::refreshRecentTable() {
@@ -1145,13 +1358,23 @@ void MainWindow::refreshRecentTable() {
         tableRecent_->setItem(row, 2, makeItem(tx.timestamp, Qt::AlignCenter, QColor(NeonTheme::TEXT_SECONDARY), true));
         tableRecent_->setItem(row, 3, makeItem(QString("$%1").arg(tx.amount, 0, 'f', 2), Qt::AlignVCenter | Qt::AlignRight, QColor(NeonTheme::TEXT_PRIMARY), true, true));
         tableRecent_->setItem(row, 4, makeItem(QString("%1 / 60s").arg(tx.velocity60s), Qt::AlignCenter,
-                                               tx.velocity60s >= 5 ? QColor(NeonTheme::NEON_CRIMSON) : QColor(NeonTheme::TEXT_PRIMARY), true));
-        tableRecent_->setItem(row, 5, makeItem(tx.deviceRisk ? "HIGH" : "LOW", Qt::AlignCenter,
-                                               tx.deviceRisk ? QColor(NeonTheme::NEON_CRIMSON) : QColor(NeonTheme::NEON_EMERALD), true, true));
+                                               tx.velocity60s > 5 ? QColor(NeonTheme::NEON_CRIMSON) : QColor(NeonTheme::TEXT_PRIMARY), true));
+
+        auto* devPill = makeNeonStatusPill(tx.deviceRisk ? "HIGH" : "LOW", tableRecent_);
+        tableRecent_->setItem(row, 5, makeItem("", Qt::AlignCenter));
+        tableRecent_->setCellWidget(row, 5, devPill);
+
         tableRecent_->setItem(row, 6, makeItem(QString("%1%").arg(tx.mlProbability * 100.0, 0, 'f', 1), Qt::AlignCenter, QColor(NeonTheme::NEON_CYAN), true));
         tableRecent_->setItem(row, 7, makeItem(QString::number(tx.riskScore, 'f', 1), Qt::AlignCenter, NeonTheme::decisionColor(tx.decision), true, true));
-        tableRecent_->setItem(row, 8, makeItem(tx.decision, Qt::AlignCenter, NeonTheme::decisionColor(tx.decision), true, true));
+
+        auto* decPill = makeNeonStatusPill(tx.decision, tableRecent_);
+        tableRecent_->setItem(row, 8, makeItem("", Qt::AlignCenter));
+        tableRecent_->setCellWidget(row, 8, decPill);
     }
+
+    const bool empty = (tableRecent_->rowCount() == 0);
+    tableRecent_->setVisible(!empty);
+    if (recentEmptyBox_) recentEmptyBox_->setVisible(empty);
 }
 
 void MainWindow::refreshPriorityAlerts() {
@@ -1202,45 +1425,137 @@ void MainWindow::handleSearchChanged(const QString&) {
 }
 
 void MainWindow::handleRecentTableClicked(int row, int) {
-    if (row < 0 || row >= tableRecent_->rowCount()) return;
+    if (row < 0 || row >= tableRecent_->rowCount() || !tableRecent_->item(row, 1)) return;
     const QString txId = tableRecent_->item(row, 1)->text();
-    for (const auto& tx : state_.recentTransactions) {
-        if (tx.txId == txId) {
-            QMessageBox::information(
-                this,
-                QString("Transaction Inspection — %1").arg(tx.txId),
-                QString("Mã giao dịch: %1\n"
-                        "Khách hàng: %2 (%3)\n"
-                        "Vị trí: %4\n"
-                        "Số tiền: $%5 USD\n"
-                        "Tần suất (60s): %6 | Thiết bị rủi ro: %7\n"
-                        "Xác suất ML: %8%\n"
-                        "Điểm rủi ro tổng hợp: %9 / 100\n"
-                        "Quyết định: %10\n"
-                        "Lý do: %11")
-                    .arg(tx.txId, tx.customerName, tx.customerId, tx.location)
-                    .arg(tx.amount, 0, 'f', 2)
-                    .arg(tx.velocity60s)
-                    .arg(tx.deviceRisk ? "HIGH" : "LOW")
-                    .arg(tx.mlProbability * 100.0, 0, 'f', 2)
-                    .arg(tx.riskScore, 0, 'f', 1)
-                    .arg(tx.decision, tx.primaryReason));
-            break;
+    for (int i = 0; i < state_.recentTransactions.size(); ++i) {
+        if (state_.recentTransactions[i].txId != txId) continue;
+        TransactionRowRecord tx = state_.recentTransactions[i];
+
+        QDialog dlg(this);
+        dlg.setWindowTitle(QString("Transaction Inspection — %1").arg(tx.txId));
+        dlg.setMinimumWidth(480);
+        auto* root = new QVBoxLayout(&dlg);
+        root->setContentsMargins(18, 16, 18, 16);
+        root->setSpacing(12);
+
+        auto* headRow = new QHBoxLayout();
+        auto* lblId = new QLabel(tx.txId, &dlg);
+        lblId->setProperty("role", "pageTitle");
+        lblId->setStyleSheet("color: #00E5FF; font-family: 'JetBrains Mono', Consolas;");
+        headRow->addWidget(lblId);
+        headRow->addStretch();
+        headRow->addWidget(makeNeonStatusPill(tx.decision, &dlg));
+        root->addLayout(headRow);
+
+        auto* metaCard = new QFrame(&dlg);
+        metaCard->setProperty("subcard", true);
+        auto* mg = new QGridLayout(metaCard);
+        mg->setContentsMargins(12, 10, 12, 10);
+        mg->setSpacing(6);
+        auto addMeta = [&](int r, int c, const QString& k, const QString& v) {
+            auto* lk = new QLabel(k, metaCard);
+            lk->setProperty("role", "muted");
+            auto* lv = new QLabel(v, metaCard);
+            lv->setProperty("role", "monoValue");
+            mg->addWidget(lk, r, c * 2);
+            mg->addWidget(lv, r, c * 2 + 1);
+        };
+        addMeta(0, 0, "Customer:", QString("%1 (%2)").arg(tx.customerName, tx.customerId));
+        addMeta(0, 1, "Amount:", QString("$%1 USD").arg(tx.amount, 0, 'f', 2));
+        addMeta(1, 0, "Location:", tx.location);
+        addMeta(1, 1, "Velocity (60s):", QString("%1 tx").arg(tx.velocity60s));
+        addMeta(2, 0, "Device Risk:", tx.deviceRisk ? "HIGH" : "LOW");
+        addMeta(2, 1, "ML Prob:", QString("%1%").arg(tx.mlProbability * 100.0, 0, 'f', 2));
+        root->addWidget(metaCard);
+
+        auto* scoreCard = new QFrame(&dlg);
+        scoreCard->setProperty("card", true);
+        auto* sl = new QVBoxLayout(scoreCard);
+        sl->setContentsMargins(12, 10, 12, 10);
+        sl->setSpacing(8);
+        auto addBar = [&](const QString& label, double val, const QString& chunkHex) {
+            auto* rowL = new QHBoxLayout();
+            auto* lbl = new QLabel(label, scoreCard);
+            lbl->setFixedWidth(130);
+            lbl->setProperty("role", "subtitle");
+            auto* bar = new QProgressBar(scoreCard);
+            bar->setRange(0, 100);
+            bar->setValue(static_cast<int>(std::clamp(std::round(val), 0.0, 100.0)));
+            bar->setFormat(QString("%1 / 100").arg(val, 0, 'f', 1));
+            bar->setStyleSheet(QString("QProgressBar::chunk { background-color: %1; border-radius: 5px; }").arg(chunkHex));
+            rowL->addWidget(lbl);
+            rowL->addWidget(bar, 1);
+            sl->addLayout(rowL);
+        };
+        addBar("Rule Score (50%)", tx.ruleScore, NeonTheme::NEON_CYAN);
+        addBar("ML Score (40%)", tx.mlProbability * 100.0, NeonTheme::NEON_BLUE);
+        addBar("Profile (10%)", tx.profileScore, NeonTheme::NEON_AMBER);
+        addBar("Final Risk Score", tx.riskScore, NeonTheme::decisionColor(tx.decision).name());
+        root->addWidget(scoreCard);
+
+        auto* lblReason = new QLabel(QString("Reason: %1").arg(tx.primaryReason), &dlg);
+        lblReason->setProperty("role", "subtitle");
+        lblReason->setWordWrap(true);
+        root->addWidget(lblReason);
+
+        auto* btnRow = new QHBoxLayout();
+        btnRow->addStretch();
+        if (tx.decision == "CHALLENGE") {
+            auto* btnOtp = new QPushButton("⚡ Verify OTP Now", &dlg);
+            btnOtp->setProperty("variant", "warning");
+            btnOtp->setCursor(Qt::PointingHandCursor);
+            connect(btnOtp, &QPushButton::clicked, &dlg, [&, i]() {
+                dlg.accept();
+                promptOtpIfChallenge(state_.recentTransactions[i]);
+                refreshDashboardWidgets();
+                refreshRecentTable();
+                refreshReviewQueueTable();
+                refreshCustomersTable();
+            });
+            btnRow->addWidget(btnOtp);
         }
+        auto* btnClose = new QPushButton("OK", &dlg);
+        btnClose->setProperty("variant", "primary");
+        connect(btnClose, &QPushButton::clicked, &dlg, &QDialog::accept);
+        btnRow->addWidget(btnClose);
+        root->addLayout(btnRow);
+
+        dlg.exec();
+        break;
+    }
+}
+
+void MainWindow::promptOtpIfChallenge(TransactionRowRecord& tx) {
+    if (tx.decision != "CHALLENGE") return;
+    bool ok = false;
+    const QString otp = QInputDialog::getText(
+        this,
+        "OTP Challenge Verification",
+        QString("Giao dịch %1 ($%2) có mức rủi ro trung bình (%3/100).\n"
+                "Nhập mã OTP (mặc định: 123456) để xác thực:")
+            .arg(tx.txId)
+            .arg(tx.amount, 0, 'f', 2)
+            .arg(tx.riskScore, 0, 'f', 1),
+        QLineEdit::Normal,
+        "123456",
+        &ok);
+    const bool verified = (ok && otp.trimmed() == "123456");
+    state_.resolveChallengeOtp(tx, verified);
+    if (!state_.recentTransactions.isEmpty() && state_.recentTransactions[0].txId == tx.txId) {
+        state_.recentTransactions[0] = tx;
     }
 }
 
 void MainWindow::handleRunDemoScenario(int scenarioId) {
-    const auto tx = state_.runDemoScenario(scenarioId);
-    sparkTotal_->appendValue(state_.countTotalSample);
-    sparkApprove_->appendValue(state_.countApproved);
-    sparkReview_->appendValue(state_.countReview);
-    sparkBlock_->appendValue(state_.countBlocked);
+    auto tx = state_.runDemoScenario(scenarioId);
+    promptOtpIfChallenge(tx);
 
     refreshDashboardWidgets();
     refreshRecentTable();
     refreshPriorityAlerts();
     refreshReviewQueueTable();
+    refreshCustomersTable();
+    refreshMlDatasetPage();
 
     QMessageBox::information(
         this,
@@ -1250,6 +1565,195 @@ void MainWindow::handleRunDemoScenario(int scenarioId) {
             .arg(tx.amount, 0, 'f', 2)
             .arg(tx.riskScore, 0, 'f', 1)
             .arg(tx.decision, tx.primaryReason));
+}
+
+void MainWindow::showCustomTxDialog() {
+    QDialog dlg(this);
+    dlg.setWindowTitle(TR("btn_custom_tx"));
+    dlg.setMinimumWidth(580);
+
+    auto* root = new QVBoxLayout(&dlg);
+    root->setContentsMargins(18, 16, 18, 16);
+    root->setSpacing(12);
+
+    auto* lblHint = new QLabel(
+        "Bạn có thể chọn nhanh từ danh sách gợi ý hoặc gõ tự do bất kỳ Customer ID, Account ID, số tiền, tọa độ GPS, IP, số thẻ hay số lần quẹt thẻ (Velocity).",
+        &dlg);
+    lblHint->setProperty("role", "subtitle");
+    lblHint->setWordWrap(true);
+    root->addWidget(lblHint);
+
+    auto* grid = new QGridLayout();
+    grid->setSpacing(10);
+
+    auto makeField = [&](int r, int c, const QString& label, QWidget* w) {
+        auto* col = new QVBoxLayout();
+        col->setSpacing(3);
+        auto* l = new QLabel(label, &dlg);
+        l->setProperty("role", "muted");
+        col->addWidget(l);
+        col->addWidget(w);
+        grid->addLayout(col, r, c);
+    };
+
+    // Customer ID & Account ID: Editable ComboBox (vừa chọn nhanh vừa gõ tự do)
+    auto* cmbCust = new QComboBox(&dlg);
+    cmbCust->setEditable(true);
+    for (const auto& c : state_.customers) {
+        cmbCust->addItem(c.customerId);
+    }
+    if (cmbCust->lineEdit()) cmbCust->lineEdit()->setPlaceholderText("vd: CUST_ALICE hoặc CUST_TEST");
+
+    auto* cmbAcct = new QComboBox(&dlg);
+    cmbAcct->setEditable(true);
+    auto populateAccts = [&]() {
+        const QString cid = cmbCust->currentText().trimmed();
+        const QString prevText = cmbAcct->currentText();
+        cmbAcct->blockSignals(true);
+        cmbAcct->clear();
+        for (const auto& a : state_.accounts) {
+            if (cid.isEmpty() || a.customerId == cid) {
+                cmbAcct->addItem(a.accountId);
+            }
+        }
+        if (cmbAcct->count() == 0 && !prevText.isEmpty()) {
+            cmbAcct->setEditText(prevText);
+        }
+        cmbAcct->blockSignals(false);
+    };
+    connect(cmbCust, &QComboBox::currentTextChanged, &dlg, populateAccts);
+    populateAccts();
+    if (cmbAcct->lineEdit()) cmbAcct->lineEdit()->setPlaceholderText("vd: ACC_001 hoặc ACC_TEST");
+
+    auto* cmbType = new QComboBox(&dlg);
+    cmbType->addItems({"BUY", "WITHDRAW", "TOPUP", "TRANSFER"});
+
+    auto* txtAmount = new QLineEdit("250.00", &dlg);
+    txtAmount->setPlaceholderText("Nhập số tiền bất kỳ (vd: 45, 3500, 12000)");
+
+    auto* txtVel = new QLineEdit("1", &dlg);
+    txtVel->setPlaceholderText("Số lần giao dịch trong 60s (vd: 1, 6, 10)");
+
+    auto* txtMerchant = new QLineEdit("Online Store", &dlg);
+    txtMerchant->setPlaceholderText("Tên cửa hàng / điểm giao dịch");
+
+    auto* txtCity = new QLineEdit("Da Nang", &dlg);
+    txtCity->setPlaceholderText("Da Nang, Ha Noi, Paris, Tokyo...");
+    auto* txtCountry = new QLineEdit("VN", &dlg);
+    auto* txtLat = new QLineEdit("16.0544", &dlg);
+    auto* txtLon = new QLineEdit("108.2022", &dlg);
+
+    connect(txtCity, &QLineEdit::textChanged, &dlg, [&](const QString& city) {
+        const QString c = city.trimmed().toLower();
+        if (c == "paris") { txtCountry->setText("FR"); txtLat->setText("48.8566"); txtLon->setText("2.3522"); }
+        else if (c == "ha noi" || c == "hanoi") { txtCountry->setText("VN"); txtLat->setText("21.0285"); txtLon->setText("105.8542"); }
+        else if (c == "ho chi minh" || c == "hcm") { txtCountry->setText("VN"); txtLat->setText("10.8231"); txtLon->setText("106.6300"); }
+        else if (c == "da nang") { txtCountry->setText("VN"); txtLat->setText("16.0544"); txtLon->setText("108.2022"); }
+        else if (c == "tokyo") { txtCountry->setText("JP"); txtLat->setText("35.6762"); txtLon->setText("139.6503"); }
+        else if (c == "singapore") { txtCountry->setText("SG"); txtLat->setText("1.3521"); txtLon->setText("103.8198"); }
+        else if (c == "new york") { txtCountry->setText("US"); txtLat->setText("40.7128"); txtLon->setText("-74.0060"); }
+        else if (c == "london") { txtCountry->setText("UK"); txtLat->setText("51.5074"); txtLon->setText("-0.1278"); }
+    });
+
+    auto* txtDevId = new QLineEdit("DEV_CUSTOM", &dlg);
+    auto* txtIp = new QLineEdit("14.232.208.10", &dlg);
+    auto* txtCard = new QLineEdit("411111******1111", &dlg);
+
+    makeField(0, 0, "Customer ID (chọn hoặc tự nhập):", cmbCust);
+    makeField(0, 1, "Account ID (chọn hoặc tự nhập):", cmbAcct);
+    makeField(1, 0, "Loại giao dịch (Type):", cmbType);
+    makeField(1, 1, "Số tiền — Amount ($):", txtAmount);
+    makeField(2, 0, "Tần suất quẹt 60s (Velocity Burst):", txtVel);
+    makeField(2, 1, "Merchant / Điểm thanh toán:", txtMerchant);
+    makeField(3, 0, "Thành phố (City):", txtCity);
+    makeField(3, 1, "Quốc gia (Country):", txtCountry);
+    makeField(4, 0, "Vĩ độ (Latitude):", txtLat);
+    makeField(4, 1, "Kinh độ (Longitude):", txtLon);
+    makeField(5, 0, "Device ID:", txtDevId);
+    makeField(5, 1, "Device IP:", txtIp);
+
+    root->addLayout(grid);
+
+    auto* lblCard = new QLabel("Số thẻ (Card Number):", &dlg);
+    lblCard->setProperty("role", "muted");
+    root->addWidget(lblCard);
+    root->addWidget(txtCard);
+
+    auto* chkRow = new QHBoxLayout();
+    auto* chkVirtual = new QCheckBox("Virtual / Emulator Device", &dlg);
+    auto* chkHacker = new QCheckBox("Rooted / Compromised Device", &dlg);
+    chkRow->addWidget(chkVirtual);
+    chkRow->addWidget(chkHacker);
+    root->addLayout(chkRow);
+
+    auto* chkBypassDal = new QCheckBox(
+        "Chấm điểm thuần RiskEngine (cho phép KH/TK tùy ý & không trừ tiền thật)",
+        &dlg);
+    chkBypassDal->setChecked(false);
+    root->addWidget(chkBypassDal);
+
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dlg);
+    buttons->button(QDialogButtonBox::Ok)->setText("Chạy qua Engine");
+    buttons->button(QDialogButtonBox::Ok)->setProperty("variant", "primary");
+    connect(buttons, &QDialogButtonBox::accepted, &dlg, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dlg, &QDialog::reject);
+    root->addWidget(buttons);
+
+    if (dlg.exec() != QDialog::Accepted) return;
+
+    bool amtOk = false;
+    const double parsedAmt = txtAmount->text().trimmed().toDouble(&amtOk);
+    if (!amtOk) {
+        QMessageBox::warning(this, "Invalid Amount", "Vui lòng nhập số tiền hợp lệ (số thực).");
+        return;
+    }
+
+    bool velOk = false;
+    int burstCount = txtVel->text().trimmed().toInt(&velOk);
+    if (!velOk || burstCount < 1) burstCount = 1;
+    burstCount = std::min(burstCount, 50);
+
+    CustomTxInput in;
+    in.customerId = cmbCust->currentText().trimmed();
+    if (in.customerId.isEmpty()) in.customerId = "CUST_CUSTOM";
+    in.accountId = cmbAcct->currentText().trimmed();
+    if (in.accountId.isEmpty()) in.accountId = "ACC_CUSTOM";
+    in.amount = parsedAmt;
+    in.city = txtCity->text().trimmed();
+    in.country = txtCountry->text().trimmed();
+    bool latOk = false, lonOk = false;
+    const double parsedLat = txtLat->text().trimmed().toDouble(&latOk);
+    const double parsedLon = txtLon->text().trimmed().toDouble(&lonOk);
+    in.lat = latOk ? parsedLat : 16.0544;
+    in.lon = lonOk ? parsedLon : 108.2022;
+    in.deviceId = txtDevId->text().trimmed().isEmpty() ? "DEV_CUSTOM" : txtDevId->text().trimmed();
+    in.deviceIp = txtIp->text().trimmed();
+    in.cardNumber = txtCard->text().trimmed();
+    in.merchantName = txtMerchant->text().trimmed();
+    in.isVirtual = chkVirtual->isChecked();
+    in.isHacker = chkHacker->isChecked();
+    in.bypassDalCheck = chkBypassDal->isChecked();
+
+    TransactionType txType = TransactionType::BUY;
+    const QString typeStr = cmbType->currentText();
+    if (typeStr == "WITHDRAW") txType = TransactionType::WITHDRAW;
+    else if (typeStr == "TOPUP") txType = TransactionType::TOPUP;
+    else if (typeStr == "TRANSFER") txType = TransactionType::TRANSFER;
+
+    auto tx = state_.executeEngineTransaction(in, txType, burstCount > 1, burstCount);
+    promptOtpIfChallenge(tx);
+
+    refreshDashboardWidgets();
+    refreshRecentTable();
+    refreshPriorityAlerts();
+    refreshReviewQueueTable();
+    refreshCustomersTable();
+    refreshMlDatasetPage();
+
+    if (tableRecent_->rowCount() > 0) {
+        tableRecent_->selectRow(0);
+        handleRecentTableClicked(0, 1);
+    }
 }
 
 void MainWindow::handleRuleToggled(const QString& ruleKey, bool enabled) {
@@ -1417,15 +1921,19 @@ void MainWindow::handleAccountDeposit() {
                                                QString("Deposit USD into %1:").arg(aid),
                                                500.0, 1.0, 1000000.0, 2, &ok);
     if (!ok) return;
-    for (auto& a : state_.accounts) {
+    for (const auto& a : state_.accounts) {
         if (a.accountId == aid) {
             if (a.status != "ACTIVE") {
                 QMessageBox::warning(this, "Account Blocked", "Account is FROZEN/CLOSED.");
                 return;
             }
-            a.balance += amt;
-            state_.updateAndSaveAccount(a);
-            state_.recordAccountTransaction(a.customerId, a.accountId, true, amt);
+            auto tx = state_.recordAccountTransaction(a.customerId, a.accountId, true, amt);
+            promptOtpIfChallenge(tx);
+            if (tx.decision == "BLOCK" || tx.decision == "REVIEW") {
+                QMessageBox::warning(this, "Transaction " + tx.decision,
+                                     QString("Giao dịch nạp tiền bị %1 (Score: %2).\n%3")
+                                         .arg(tx.decision).arg(tx.riskScore, 0, 'f', 1).arg(tx.primaryReason));
+            }
             break;
         }
     }
@@ -1434,6 +1942,7 @@ void MainWindow::handleAccountDeposit() {
     refreshRecentTable();
     refreshPriorityAlerts();
     refreshReviewQueueTable();
+    refreshMlDatasetPage();
 }
 
 void MainWindow::handleAccountWithdraw() {
@@ -1444,7 +1953,7 @@ void MainWindow::handleAccountWithdraw() {
                                                QString("Withdraw USD from %1:").arg(aid),
                                                200.0, 1.0, 1000000.0, 2, &ok);
     if (!ok) return;
-    for (auto& a : state_.accounts) {
+    for (const auto& a : state_.accounts) {
         if (a.accountId == aid) {
             if (a.status != "ACTIVE") {
                 QMessageBox::warning(this, "Account Blocked", "Account is FROZEN/CLOSED.");
@@ -1454,9 +1963,13 @@ void MainWindow::handleAccountWithdraw() {
                 QMessageBox::warning(this, "Insufficient Funds", "Withdrawal exceeds current balance.");
                 return;
             }
-            a.balance -= amt;
-            state_.updateAndSaveAccount(a);
-            state_.recordAccountTransaction(a.customerId, a.accountId, false, amt);
+            auto tx = state_.recordAccountTransaction(a.customerId, a.accountId, false, amt);
+            promptOtpIfChallenge(tx);
+            if (tx.decision == "BLOCK" || tx.decision == "REVIEW") {
+                QMessageBox::warning(this, "Transaction " + tx.decision,
+                                     QString("Giao dịch rút tiền bị %1 (Score: %2). Số dư được bảo toàn.\n%3")
+                                         .arg(tx.decision).arg(tx.riskScore, 0, 'f', 1).arg(tx.primaryReason));
+            }
             break;
         }
     }
@@ -1465,6 +1978,7 @@ void MainWindow::handleAccountWithdraw() {
     refreshRecentTable();
     refreshPriorityAlerts();
     refreshReviewQueueTable();
+    refreshMlDatasetPage();
 }
 
 void MainWindow::handleAccountFreeze() {
@@ -1505,7 +2019,9 @@ void MainWindow::refreshReviewQueueTable() {
         tableReviewQueue_->setItem(r, 2, makeItem(QString("$%1").arg(item.amount, 0, 'f', 2), Qt::AlignVCenter | Qt::AlignRight, QColor(NeonTheme::TEXT_PRIMARY), true, true));
         tableReviewQueue_->setItem(r, 3, makeItem(QString::number(item.riskScore, 'f', 1), Qt::AlignCenter, NeonTheme::decisionColor(item.recommendedAction), true, true));
         tableReviewQueue_->setItem(r, 4, makeItem(item.primaryReason));
-        tableReviewQueue_->setItem(r, 5, makeItem(item.recommendedAction, Qt::AlignCenter, NeonTheme::decisionColor(item.recommendedAction), true, true));
+        auto* actPill = makeNeonStatusPill(item.recommendedAction, tableReviewQueue_);
+        tableReviewQueue_->setItem(r, 5, makeItem("", Qt::AlignCenter));
+        tableReviewQueue_->setCellWidget(r, 5, actPill);
     }
     lblQueueCount_->setText(QString("%1 Pending").arg(state_.reviewQueue.size()));
     if (tableReviewQueue_->rowCount() > 0) {
@@ -1526,12 +2042,12 @@ void MainWindow::handleReviewQueueApprove() {
     const int r = tableReviewQueue_->currentRow();
     if (r < 0 || r >= state_.reviewQueue.size()) return;
     const QString txId = state_.reviewQueue[r].txId;
-    state_.updateTransactionStatusAndSave(txId, "APPROVE", static_cast<int>(TransactionStatus::APPROVED), 0);
-    state_.reviewQueue.removeAt(r);
+    state_.approveReviewItem(r);
     refreshReviewQueueTable();
+    refreshRecentTable();
     refreshDashboardWidgets();
     QMessageBox::information(this, TR("btn_override_ok"),
-                             QString("Đã ghi đè phê duyệt giao dịch %1.").arg(txId));
+                             QString("Đã ghi đè phê duyệt giao dịch %1 (đã đồng bộ PriorityQueue).").arg(txId));
 }
 
 void MainWindow::handleReviewQueueConfirmFraud() {
@@ -1539,52 +2055,123 @@ void MainWindow::handleReviewQueueConfirmFraud() {
     if (r < 0 || r >= state_.reviewQueue.size()) return;
     const QString txId = state_.reviewQueue[r].txId;
     const QString cid = state_.reviewQueue[r].customerId;
-    state_.updateTransactionStatusAndSave(txId, "BLOCK", static_cast<int>(TransactionStatus::BLOCKED), 1);
-    for (auto& a : state_.accounts) {
-        if (a.customerId == cid) {
-            a.status = "FROZEN";
-            state_.updateAndSaveAccount(a);
-        }
-    }
-    state_.reviewQueue.removeAt(r);
+    state_.confirmFraudReviewItem(r);
     refreshReviewQueueTable();
+    refreshRecentTable();
     refreshCustomersTable();
+    refreshBlacklistTables();
     refreshDashboardWidgets();
     QMessageBox::warning(this, TR("btn_confirm_fraud"),
-                         QString("Đã xác nhận gian lận %1 và đóng băng toàn bộ tài khoản của %2.").arg(txId, cid));
+                         QString("Đã xác nhận gian lận %1, đóng băng tài khoản & đặt BANNED cho %2.").arg(txId, cid));
 }
 
 // ============================================================================
-// PAGE 3 SLOTS (Blacklist)
+// PAGE 3 SLOTS (Blacklist & Rule Policy)
 // ============================================================================
 void MainWindow::refreshBlacklistTables() {
-    tableBlacklistIp_->setRowCount(0);
-    for (const auto& e : state_.blacklistIps) {
-        const int r = tableBlacklistIp_->rowCount();
-        tableBlacklistIp_->insertRow(r);
-        tableBlacklistIp_->setItem(r, 0, makeItem(e.value, Qt::AlignVCenter | Qt::AlignLeft, QColor(NeonTheme::NEON_CRIMSON), true, true));
-        tableBlacklistIp_->setItem(r, 1, makeItem(e.status, Qt::AlignCenter, QColor(NeonTheme::NEON_AMBER), true, true));
-    }
-
-    tableBlacklistCard_->setRowCount(0);
-    for (const auto& e : state_.blacklistCards) {
-        const int r = tableBlacklistCard_->rowCount();
-        tableBlacklistCard_->insertRow(r);
-        tableBlacklistCard_->setItem(r, 0, makeItem(e.value, Qt::AlignVCenter | Qt::AlignLeft, QColor(NeonTheme::NEON_CRIMSON), true, true));
-        tableBlacklistCard_->setItem(r, 1, makeItem(e.status, Qt::AlignCenter, QColor(NeonTheme::NEON_AMBER), true, true));
-    }
+    auto fillTable = [](QTableWidget* tbl, const QVector<BlacklistItemRecord>& items) {
+        tbl->setRowCount(0);
+        for (const auto& e : items) {
+            const int r = tbl->rowCount();
+            tbl->insertRow(r);
+            tbl->setItem(r, 0, makeItem(e.value, Qt::AlignVCenter | Qt::AlignLeft, QColor(NeonTheme::NEON_CRIMSON), true, true));
+            tbl->setItem(r, 1, makeItem(e.status, Qt::AlignCenter, QColor(NeonTheme::NEON_AMBER), true, true));
+        }
+    };
+    fillTable(tableBlacklistIp_, state_.blacklistIps);
+    fillTable(tableBlacklistCard_, state_.blacklistCards);
+    fillTable(tableBlacklistAcc_, state_.blacklistAccounts);
 }
 
 void MainWindow::handleAddBlacklistEntry() {
     const QString val = txtBlacklistValue_->text().trimmed();
     if (val.isEmpty()) return;
-    if (cmbBlacklistType_->currentIndex() == 0) {
-        state_.addAndSaveBlacklist("IP", val);
-    } else {
-        state_.addAndSaveBlacklist("CARD", val);
-    }
+    const int idx = cmbBlacklistType_->currentIndex();
+    if (idx == 0) state_.addAndSaveBlacklist("IP", val);
+    else if (idx == 1) state_.addAndSaveBlacklist("CARD", val);
+    else state_.addAndSaveBlacklist("ACC", val);
     txtBlacklistValue_->clear();
     refreshBlacklistTables();
+}
+
+void MainWindow::handleRemoveBlacklistEntry() {
+    auto removeSelectedFrom = [&](QTableWidget* tbl, const QString& type) -> bool {
+        const int r = tbl->currentRow();
+        if (r < 0 || !tbl->item(r, 0)) return false;
+        state_.removeAndSaveBlacklist(type, tbl->item(r, 0)->text());
+        return true;
+    };
+    if (removeSelectedFrom(tableBlacklistIp_, "IP") ||
+        removeSelectedFrom(tableBlacklistCard_, "CARD") ||
+        removeSelectedFrom(tableBlacklistAcc_, "ACC")) {
+        refreshBlacklistTables();
+    }
+}
+
+void MainWindow::handleApplyRulePolicySettings() {
+    const double sumW = spnWRules_->value() + spnWMl_->value() + spnWProfile_->value();
+    if (std::abs(sumW - 1.0) > 0.01) {
+        QMessageBox::warning(
+            this,
+            "Invalid RiskPolicy Weights",
+            QString("Tổng 3 trọng số (w_rules + w_ml + w_profile = %1) phải bằng 1.00.")
+                .arg(sumW, 0, 'f', 2));
+        return;
+    }
+    state_.updateRuleAndPolicySettings(
+        spnVelMax_->value(),
+        spnVelWin_->value(),
+        30.0,
+        spnHighAmt_->value(),
+        spnHighMult_->value(),
+        25.0,
+        30.0,
+        50.0,
+        spnWRules_->value(),
+        spnWMl_->value(),
+        spnWProfile_->value()
+    );
+    retranslateUi();
+    QMessageBox::information(this, "RiskEngine Policy Updated",
+                             "Đã cập nhật ngưỡng Rules và trọng số RiskPolicy trực tiếp vào Engine.");
+}
+
+// ============================================================================
+// PAGE 4 SLOTS (ML & Dataset)
+// ============================================================================
+void MainWindow::refreshMlDatasetPage() {
+    if (lblMlThreshVal_) {
+        lblMlThreshVal_->setText(QString::number(state_.mlOptimalThreshold(), 'f', 4));
+    }
+    if (lblDsTotalVal_) lblDsTotalVal_->setText(QString::number(state_.datasetStats.totalRows));
+    if (lblDsNormalVal_) lblDsNormalVal_->setText(QString::number(state_.datasetStats.normalRows));
+    if (lblDsFraudVal_) lblDsFraudVal_->setText(QString::number(state_.datasetStats.fraudRows));
+    if (lblDsRateVal_) lblDsRateVal_->setText(QString("%1%").arg(state_.datasetStats.fraudRatePct, 0, 'f', 2));
+
+    if (lblMlEq1_) {
+        lblMlEq1_->setText(
+            QString("z = %1 + (%2 · amount) + (%3 · velocity_count) + (%4 · geo_distance_km) + (%5 · is_device_risk)")
+                .arg(state_.mlBias(), 0, 'f', 4)
+                .arg(state_.mlWeightAt(0), 0, 'f', 4)
+                .arg(state_.mlWeightAt(1), 0, 'f', 4)
+                .arg(state_.mlWeightAt(2), 0, 'f', 4)
+                .arg(state_.mlWeightAt(3), 0, 'f', 4));
+    }
+    for (int i = 0; i < mlFeatWeightLabels_.size(); ++i) {
+        mlFeatWeightLabels_[i]->setText(QString("w = %1").arg(state_.mlWeightAt(i), 0, 'f', 4));
+    }
+}
+
+void MainWindow::handleReloadMlModel() {
+    const bool ok = state_.reloadMLModel();
+    refreshMlDatasetPage();
+    refreshDashboardWidgets();
+    refreshRecentTable();
+    refreshPriorityAlerts();
+    refreshReviewQueueTable();
+    QMessageBox::information(this, "Reload ML & Dataset",
+                             ok ? "Đã nạp lại trọng số từ data/model_weights.json và data/transactions.csv."
+                                : "Không đọc được file trọng số, đang dùng trọng số mặc định.");
 }
 
 // ============================================================================
@@ -1670,14 +2257,20 @@ void MainWindow::retranslateUi() {
 
     lblTrendTitle_->setText(TR("chart_trend_title"));
     lblDonutTitle_->setText(TR("chart_donut_title"));
+    if (btnLivePulse_) {
+        btnLivePulse_->setText(btnLivePulse_->isChecked() ? TR("pulse_on") : TR("pulse_off"));
+    }
 
     const int curDayIdx = std::max(0, cmbDays_->currentIndex());
     cmbDays_->blockSignals(true);
     cmbDays_->clear();
-    cmbDays_->addItems({TR("days_7"), TR("days_30")});
+    cmbDays_->addItems({TR("wave_live"), TR("days_7"), TR("days_30")});
     cmbDays_->setCurrentIndex(curDayIdx);
     cmbDays_->blockSignals(false);
     handleDaysFilterChanged(curDayIdx);
+
+    if (lblRecentEmpty_) lblRecentEmpty_->setText(TR("empty_recent"));
+    if (btnClearFilter_) btnClearFilter_->setText(TR("btn_clear_filter"));
 
     lblRecentTitle_->setText(TR("recent_title"));
     lblRecentHint_->setText(TR("recent_hint"));
@@ -1691,6 +2284,7 @@ void MainWindow::retranslateUi() {
     btnScen1_->setText(TR("scen_1_title") + "\n" + TR("scen_1_sub"));
     btnScen2_->setText(TR("scen_2_title") + "\n" + TR("scen_2_sub"));
     btnScen3_->setText(TR("scen_3_title") + "\n" + TR("scen_3_sub"));
+    if (btnCustomTx_) btnCustomTx_->setText(TR("btn_custom_tx"));
 
     // Right Panel
     lblAlertsTitle_->setText(TR("rp_alerts_title"));
@@ -1737,14 +2331,21 @@ void MainWindow::retranslateUi() {
     lblP3Sub_->setText(TR("p3_sub"));
     const int blIdx = std::max(0, cmbBlacklistType_->currentIndex());
     cmbBlacklistType_->clear();
-    cmbBlacklistType_->addItems({TR("bl_type_ip"), TR("bl_type_card")});
+    cmbBlacklistType_->addItems({TR("bl_type_ip"), TR("bl_type_card"), TR("bl_type_acc")});
     cmbBlacklistType_->setCurrentIndex(blIdx);
     txtBlacklistValue_->setPlaceholderText(TR("ph_bl_value"));
     btnAddBlacklist_->setText(TR("btn_add_bl"));
+    if (btnRemoveBlacklist_) btnRemoveBlacklist_->setText(TR("btn_remove_bl"));
     lblBlIpHeader_->setText(TR("bl_ip_table"));
     lblBlCardHeader_->setText(TR("bl_card_table"));
+    if (lblBlAccHeader_) lblBlAccHeader_->setText(TR("bl_acc_table"));
+    if (lblP3VelTitle_) lblP3VelTitle_->setText(TR("p3_policy_vel"));
+    if (lblP3AmtTitle_) lblP3AmtTitle_->setText(TR("p3_policy_amt"));
+    if (lblP3WTitle_) lblP3WTitle_->setText(TR("p3_policy_weights"));
+    if (btnApplyRules_) btnApplyRules_->setText(TR("btn_apply_policy"));
 
     // Page 4
     lblP4Title_->setText(TR("p4_title"));
     lblP4Sub_->setText(TR("p4_sub"));
+    if (btnReloadMl_) btnReloadMl_->setText(TR("btn_reload_ml"));
 }

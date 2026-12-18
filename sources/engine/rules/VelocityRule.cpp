@@ -32,35 +32,15 @@ double VelocityRule::getRiskContribution() const {
 }
 
 void VelocityRule::reset() {
-    // TODO 6: Làm rỗng cửa sổ trượt (dùng khi bắt đầu phiên kiểm thử mới)
-    // Gợi ý:
-    while (!sliding_window.empty()) {
-        sliding_window.pop_front();
-    }
+    customer_windows.clear();
 }
 bool VelocityRule::evaluate(
     const Transaction& tx,
-    const Customer& /*customer*/,
+    const Customer& customer,
     FraudAlert& out_alert
 ){
-    // TODO 7: Cài đặt thuật toán Cửa sổ trượt thời gian (Sliding Time Window với Deque):
-    // 1. Lấy mốc thời gian của giao dịch hiện tại: Timestamp now = tx.GetTimestamp();
-    // 2. Trượt cửa sổ: Loại bỏ các giao dịch cũ nằm ngoài khoảng [now - window_duration, now]:
-    //    while (!sliding_window.empty()) {
-    //        auto diff = std::chrono::duration_cast<std::chrono::seconds>(now - sliding_window.front()).count();
-    //        if (diff > window_duration.count()) {
-    //            sliding_window.pop_front();
-    //        } else {
-    //            break;
-    //        }
-    //    }
-    // 3. Đưa mốc thời gian hiện tại vào cuối Deque: sliding_window.push_back(now);
-    // 4. Kiểm tra tần suất: Nếu sliding_window.size() > max_transactions:
-    //    - Gán out_alert = FraudAlert(...) với mức độ HIGH (RiskLevel::HIGH)
-    //    - return true;
-    // 5. Nếu chưa vượt ngưỡng: return false;
-    //
-    // Gợi ý:
+    const std::string key = customer.getCustomerId().empty() ? tx.GetCustomerID() : customer.getCustomerId();
+    Deque<Timestamp>& sliding_window = customer_windows[key];
     Timestamp now=tx.GetTimestamp();
     while (!sliding_window.empty()) {
         auto diff = std::chrono::duration_cast<std::chrono::seconds>(now - sliding_window.front()).count();

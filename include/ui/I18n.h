@@ -125,10 +125,20 @@ private:
         en_["chart_trend_title"]  = "Transaction Trend (Valid vs Suspicious)";
         vi_["chart_donut_title"]  = "Phân bố quyết định";
         en_["chart_donut_title"]  = "Decision Distribution";
+        vi_["wave_live"]          = "Nhịp sóng (Live Wave)";
+        en_["wave_live"]          = "Live Wave (Oscillating)";
         vi_["days_7"]             = "7 ngày qua";
         en_["days_7"]             = "Last 7 Days";
         vi_["days_30"]            = "30 ngày qua";
         en_["days_30"]            = "Last 30 Days";
+        vi_["pulse_on"]           = "● Sóng động: BẬT";
+        en_["pulse_on"]           = "● Live Pulse: ON";
+        vi_["pulse_off"]          = "○ Sóng động: TẮT";
+        en_["pulse_off"]          = "○ Live Pulse: OFF";
+        vi_["empty_recent"]       = "Không tìm thấy giao dịch nào khớp với bộ lọc hiện tại.";
+        en_["empty_recent"]       = "No transactions match the current filter.";
+        vi_["btn_clear_filter"]   = "Xóa bộ lọc";
+        en_["btn_clear_filter"]   = "Clear Filter";
 
         vi_["recent_title"]       = "Giao dịch gần đây";
         en_["recent_title"]       = "Recent Transactions";
@@ -228,14 +238,32 @@ private:
         en_["bl_type_ip"]         = "Malicious IP Address";
         vi_["bl_type_card"]       = "Số thẻ bị rò rỉ";
         en_["bl_type_card"]       = "Compromised Card Number";
-        vi_["ph_bl_value"]        = "Nhập IP (vd: 185.220.101.99) hoặc Số thẻ (vd: 4532-****-****-1234)";
-        en_["ph_bl_value"]        = "Enter IP (e.g. 185.220.101.99) or Card Number (e.g. 4532-****-****-1234)";
+        vi_["bl_type_acc"]        = "Mã tài khoản (Account ID)";
+        en_["bl_type_acc"]        = "Compromised Account ID";
+        vi_["ph_bl_value"]        = "Nhập IP (vd: 185.220.101.99), Số thẻ hoặc Account ID (vd: ACC_003)";
+        en_["ph_bl_value"]        = "Enter IP, Card Number, or Account ID (e.g. ACC_003)";
         vi_["btn_add_bl"]         = "Thêm Vào Danh Sách Đen";
         en_["btn_add_bl"]         = "Add To Blacklist";
+        vi_["btn_remove_bl"]      = "Xóa Mục Đã Chọn";
+        en_["btn_remove_bl"]      = "Remove Selected";
         vi_["bl_ip_table"]        = "Địa Chỉ IP Bị Chặn";
         en_["bl_ip_table"]        = "Blocked IP Addresses";
         vi_["bl_card_table"]      = "Số Thẻ Bị Chặn";
         en_["bl_card_table"]      = "Blocked Card Numbers";
+        vi_["bl_acc_table"]       = "Tài Khoản Bị Chặn";
+        en_["bl_acc_table"]       = "Blocked Account IDs";
+        vi_["btn_custom_tx"]      = "+ Test Giao dịch Tùy chỉnh";
+        en_["btn_custom_tx"]      = "+ Custom Tx Test";
+        vi_["p3_policy_vel"]      = "Cấu hình VelocityRule";
+        en_["p3_policy_vel"]      = "VelocityRule Threshold";
+        vi_["p3_policy_amt"]      = "Cấu hình HighAmountRule";
+        en_["p3_policy_amt"]      = "HighAmountRule Threshold";
+        vi_["p3_policy_weights"]  = "Trọng số RiskPolicy (Tổng = 1.0)";
+        en_["p3_policy_weights"]  = "RiskPolicy Weights (Sum = 1.0)";
+        vi_["btn_apply_policy"]   = "Áp dụng vào Engine";
+        en_["btn_apply_policy"]   = "Apply Engine Policy";
+        vi_["btn_reload_ml"]      = "Nạp lại Model & CSV";
+        en_["btn_reload_ml"]      = "Reload Model & CSV";
 
         // --- Page 4: ML & Dataset ---
         vi_["p4_title"]           = "Mô hình Học máy & Dữ liệu (NativeMLPredictor)";

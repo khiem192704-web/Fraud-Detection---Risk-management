@@ -11,4 +11,5 @@ public:
     FraudRuleCategory getCategory() const override;
     double getRiskContribution() const override;
     bool evaluate(const Transaction &tx, const Customer& customer,FraudAlert& out_alert) override;
+    void setRiskContribution(double v) { risk_contribution = v; }
 };

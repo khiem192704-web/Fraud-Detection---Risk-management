@@ -2,8 +2,14 @@
 #include <string>
 #include "engine/rules/IFraudRule.h"
 #include "engine/rules/DeviceRiskRule.h"
+#include "engine/rules/VelocityRule.h"
+#include "engine/rules/HighAmountRule.h"
+#include "engine/rules/BlacklistRule.h"
+#include "engine/NativeMLPredictor.h"
+#include "bll/TransactionService.h"
 #include "core/models/Transaction.h"
 #include "core/models/Customer.h"
+#include "core/models/Account.h"
 #include "core/models/FraudAlert.h"
 
 // Màu sắc ANSI cho console
@@ -137,6 +143,113 @@ int main() {
             passed_tests++;
         } else {
             printFail("Thiet bi Hacker", "Khong danh dau muc CRITICAL cho thiet bi root!");
+        }
+    }
+
+    // -------------------------------------------------------------
+    // TEST 5: VelocityRule tach biet cua so 60s theo tung khach hang
+    // -------------------------------------------------------------
+    total_tests++;
+    std::cout << COLOR_YELLOW << "\n[Test 5] VelocityRule per-customer isolation:" << COLOR_RESET << "\n";
+    {
+        VelocityRule vel(3, std::chrono::seconds(60), 30.0);
+        Customer bob("CUST_BOB", "Bob", "b@x.com", "090", Location());
+        Customer alice("CUST_ALICE", "Alice", "a@x.com", "091", Location());
+        Timestamp now = std::chrono::system_clock::now();
+        Device safeDev("D1", "1.1.1.1", false, false);
+        Merchant mer("M1", "Shop", "5411", 1.0);
+        FraudAlert alert;
+
+        bool bob4Triggered = false;
+        for (int i = 1; i <= 4; ++i) {
+            Transaction t("TX_B_" + std::to_string(i), TransactionType::BUY, "CUST_BOB", "ACC_B",
+                          20.0, "USD", Location(), safeDev, "4111", mer, now);
+            bob4Triggered = vel.evaluate(t, bob, alert);
+        }
+        Transaction tAlice("TX_A_1", TransactionType::BUY, "CUST_ALICE", "ACC_A",
+                           20.0, "USD", Location(), safeDev, "4111", mer, now);
+        bool aliceTriggered = vel.evaluate(tAlice, alice, alert);
+
+        if (bob4Triggered && !aliceTriggered) {
+            printPass("VelocityRule kich hoat cho Bob (>3) va khong anh huong sang Alice");
+            passed_tests++;
+        } else {
+            printFail("VelocityRule per-customer", "Bob/Alice isolation failed");
+        }
+    }
+
+    // -------------------------------------------------------------
+    // TEST 6: HighAmountRule multiplier_threshold
+    // -------------------------------------------------------------
+    total_tests++;
+    std::cout << COLOR_YELLOW << "\n[Test 6] HighAmountRule multiplier_threshold (3x avg):" << COLOR_RESET << "\n";
+    {
+        HighAmountRule amtRule(3000.0, 3.0, 25.0);
+        Customer cust("CUST_M", "Minh", "m@x.com", "092", Location());
+        Device safeDev("D1", "1.1.1.1", false, false);
+        Merchant mer("M1", "Shop", "5411", 1.0);
+        FraudAlert alert;
+
+        Transaction t1("TX_M1", TransactionType::BUY, "CUST_M", "ACC_M", 100.0, "USD", Location(), safeDev, "4111", mer);
+        Transaction t2("TX_M2", TransactionType::BUY, "CUST_M", "ACC_M", 100.0, "USD", Location(), safeDev, "4111", mer);
+        Transaction t3("TX_M3", TransactionType::BUY, "CUST_M", "ACC_M", 350.0, "USD", Location(), safeDev, "4111", mer);
+
+        bool r1 = amtRule.evaluate(t1, cust, alert);
+        bool r2 = amtRule.evaluate(t2, cust, alert);
+        bool r3 = amtRule.evaluate(t3, cust, alert);
+        if (!r1 && !r2 && r3) {
+            printPass("HighAmountRule bat dung giao dich dot bien $350 (>= 3x $100)");
+            passed_tests++;
+        } else {
+            printFail("HighAmountRule multiplier", "Did not trigger 3x spike");
+        }
+    }
+
+    // -------------------------------------------------------------
+    // TEST 7: BlacklistRule add/remove Account & IP
+    // -------------------------------------------------------------
+    total_tests++;
+    std::cout << COLOR_YELLOW << "\n[Test 7] BlacklistRule add & remove:" << COLOR_RESET << "\n";
+    {
+        BlacklistRule bl(50.0);
+        bl.addBlacklistedAccount("ACC_BAD");
+        Transaction t("TX_BL", TransactionType::BUY, "CUST_1", "ACC_BAD", 50.0, "USD",
+                      Location(), Device("D1", "1.2.3.4", false, false), "4111", Merchant());
+        FraudAlert alert;
+        bool blockedBefore = bl.evaluate(t, dummy_customer, alert);
+        bool removed = bl.removeBlacklistedAccount("ACC_BAD");
+        bool blockedAfter = bl.evaluate(t, dummy_customer, alert);
+
+        if (blockedBefore && removed && !blockedAfter) {
+            printPass("BlacklistRule chan dung ACC_BAD va go chan thanh cong");
+            passed_tests++;
+        } else {
+            printFail("BlacklistRule remove", "Unexpected evaluate result");
+        }
+    }
+
+    // -------------------------------------------------------------
+    // TEST 8: NativeMLPredictor loadModel & TransactionService TOPUP/OTP
+    // -------------------------------------------------------------
+    total_tests++;
+    std::cout << COLOR_YELLOW << "\n[Test 8] NativeMLPredictor & TransactionService TOPUP:" << COLOR_RESET << "\n";
+    {
+        NativeMLPredictor ml;
+        ml.loadModel("data/model_weights.json");
+        bool mlOk = (ml.getWeights().size() == 4);
+
+        TransactionService svc("data");
+        Customer c("CUST_T", "Test", "t@x.com", "090", Location("VN", "Da Nang", 16.0544, 108.2022), CustomerRiskTier::TRUSTED, true);
+        Account acc("ACC_T", "CUST_T", 100.0, "USD");
+        Transaction topup("TX_TOPUP_1", TransactionType::TOPUP, "CUST_T", "ACC_T", 250.0, "USD",
+                          Location("VN", "Da Nang", 16.0544, 108.2022),
+                          Device("D_T", "14.232.208.10", false, false), "COUNTER", Merchant());
+        auto res = svc.processTransaction(topup, acc, c);
+        if (mlOk && res.success && acc.getBalance() == 350.0) {
+            printPass("NativeMLPredictor nap 4 trong so & TOPUP cong dung $250 -> $350");
+            passed_tests++;
+        } else {
+            printFail("ML / TOPUP", "Balance or ML weight check failed");
         }
     }
 

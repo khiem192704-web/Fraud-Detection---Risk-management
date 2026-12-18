@@ -44,11 +44,32 @@ bool NativeMLPredictor::loadModel(const std::string& filepath) {
     }
     std::string line;
     bool in_weights = false;
+    bool in_features = false;
     std::vector<double> new_weights;
+    std::vector<std::string> new_features;
     while (std::getline(file, line)) {
         if (line.find("\"bias\":") != std::string::npos) {
             size_t pos = line.find(':');
-            this->bias = std::stod(line.substr(pos + 1));
+            try { this->bias = std::stod(line.substr(pos + 1)); } catch (...) {}
+        }
+        if (line.find("\"optimal_threshold\":") != std::string::npos) {
+            size_t pos = line.find(':');
+            try { this->optimal_threshold = std::stod(line.substr(pos + 1)); } catch (...) {}
+        }
+        if (line.find("\"features\":") != std::string::npos) {
+            in_features = true;
+            continue;
+        }
+        if (in_features) {
+            if (line.find(']') != std::string::npos) {
+                in_features = false;
+            } else {
+                size_t q1 = line.find('"');
+                size_t q2 = (q1 != std::string::npos) ? line.find('"', q1 + 1) : std::string::npos;
+                if (q1 != std::string::npos && q2 != std::string::npos && q2 > q1 + 1) {
+                    new_features.push_back(line.substr(q1 + 1, q2 - q1 - 1));
+                }
+            }
         }
         if (line.find("\"weights\":") != std::string::npos) {
             in_weights = true;
@@ -70,6 +91,10 @@ bool NativeMLPredictor::loadModel(const std::string& filepath) {
     if (!new_weights.empty()) {
         this->weights = new_weights;
     }
+    if (!new_features.empty()) {
+        this->feature_names = new_features;
+    }
+    this->loaded_from_file = !new_weights.empty();
     this->ready = true;
     return true;
 }

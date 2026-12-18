@@ -88,17 +88,60 @@ bool BlacklistRule::evaluate(
     }
     return false;
 }
+bool BlacklistRule::removeBlacklistedIP(const std::string& ip) {
+    return blacklisted_ips.erase(ip) > 0;
+}
+bool BlacklistRule::removeBlacklistedAccount(const std::string& account_id) {
+    return blacklisted_accounts.erase(account_id) > 0;
+}
+void BlacklistRule::clearAll() {
+    blacklisted_ips.clear();
+    blacklisted_accounts.clear();
+}
 void BlacklistRule::loadBlacklistFromFile(const std::string& filepath) {
     std::ifstream ifs(filepath);
     if (!ifs.is_open()) return;
+    clearAll();
     std::string line;
+    auto trim = [](std::string s) {
+        while (!s.empty() && (s.back() == '\r' || s.back() == '\n' || s.back() == ' ' || s.back() == '\t')) s.pop_back();
+        size_t i = 0;
+        while (i < s.size() && (s[i] == ' ' || s[i] == '\t')) ++i;
+        return s.substr(i);
+    };
     while (std::getline(ifs, line)) {
+        line = trim(line);
         if (line.empty() || line[0] == '#') continue;
         if (line.rfind("IP:", 0) == 0) {
-            addBlacklistedIP(line.substr(3));
+            addBlacklistedIP(trim(line.substr(3)));
         } else if (line.rfind("CARD:", 0) == 0) {
-            addBlacklistedAccount(line.substr(5));
+            addBlacklistedAccount(trim(line.substr(5)));
+        } else if (line.rfind("ACC:", 0) == 0) {
+            addBlacklistedAccount(trim(line.substr(4)));
+        } else {
+            size_t sep = line.find('|');
+            if (sep != std::string::npos) {
+                std::string t = trim(line.substr(0, sep));
+                std::string rest = trim(line.substr(sep + 1));
+                size_t sep2 = rest.find('|');
+                std::string val = trim(sep2 != std::string::npos ? rest.substr(0, sep2) : rest);
+                if (t == "IP") addBlacklistedIP(val);
+                else if (!val.empty()) addBlacklistedAccount(val);
+            }
         }
+    }
+}
+
+void BlacklistRule::saveBlacklistToFile(const std::string& filepath) const {
+    std::ofstream ofs(filepath, std::ios::trunc);
+    if (!ofs.is_open()) return;
+    ofs << "# Danh sach den IP, Tai khoan va The toan cau\n";
+    for (const auto& kv : blacklisted_ips) {
+        ofs << "IP:" << kv.first << "\n";
+    }
+    for (const auto& kv : blacklisted_accounts) {
+        std::string prefix = (kv.first.rfind("ACC", 0) == 0) ? "ACC:" : "CARD:";
+        ofs << prefix << kv.first << "\n";
     }
 }
 

@@ -4,19 +4,85 @@
 #include "engine/rules/DeviceRiskRule.h"
 #include "engine/rules/BlacklistRule.h"
 
-TransactionService::TransactionService() {
-    // Nạp dữ liệu tài khoản và khách hàng từ tầng DAL
-    account_dal.loadFromFile("data/accounts.txt");
-    customer_dal.loadFromFile("data/customers.txt");
+std::string TransactionService::dataFile(const std::string& filename) const {
+    if (data_dir.empty()) return filename;
+    char last = data_dir.back();
+    if (last == '/' || last == '\\') return data_dir + filename;
+    return data_dir + "/" + filename;
+}
 
-    // Đăng ký bộ 4 luật mặc định vào RiskEngine
+void TransactionService::initDefaultRules() {
     risk_engine.registerRule(new HighAmountRule(3000.0, 3.0, 25.0));
     risk_engine.registerRule(new VelocityRule(5, std::chrono::seconds(60), 30.0));
     risk_engine.registerRule(new DeviceRiskRule(30.0));
-    
+
     auto* blRule = new BlacklistRule(50.0);
-    blRule->loadBlacklistFromFile("data/blacklist.txt");
+    blRule->loadBlacklistFromFile(dataFile("blacklist.txt"));
     risk_engine.registerRule(blRule);
+}
+
+TransactionService::TransactionService() : data_dir("data"), risk_engine("data/model_weights.json") {
+    account_dal.loadFromFile(dataFile("accounts.txt"));
+    customer_dal.loadFromFile(dataFile("customers.txt"));
+    initDefaultRules();
+}
+
+TransactionService::TransactionService(const std::string& data_directory)
+    : data_dir(data_directory), risk_engine(dataFile("model_weights.json")) {
+    account_dal.loadFromFile(dataFile("accounts.txt"));
+    customer_dal.loadFromFile(dataFile("customers.txt"));
+    initDefaultRules();
+}
+
+void TransactionService::setDataDirectory(const std::string& data_directory) {
+    data_dir = data_directory;
+    account_dal.loadFromFile(dataFile("accounts.txt"));
+    customer_dal.loadFromFile(dataFile("customers.txt"));
+    risk_engine.reloadModel(dataFile("model_weights.json"));
+    if (auto* bl = risk_engine.getBlacklistRule()) {
+        bl->loadBlacklistFromFile(dataFile("blacklist.txt"));
+    }
+}
+
+bool TransactionService::removeFromReviewQueue(const std::string& tx_id) {
+    PriorityQueue<RiskAssessment> rebuilt;
+    bool removed = false;
+    while (!review_queue.empty()) {
+        RiskAssessment item = review_queue.top();
+        review_queue.pop();
+        if (!removed && item.getTransactionId() == tx_id) {
+            removed = true;
+            continue;
+        }
+        rebuilt.push(item);
+    }
+    review_queue = rebuilt;
+    return removed;
+}
+
+bool TransactionService::resolveChallengeTransaction(Transaction& tx, bool otp_verified, RiskAssessment& assessment) {
+    removeFromReviewQueue(tx.GetTransactionID());
+    Account* acc = account_dal.getById(tx.GetAccountID());
+    if (otp_verified && acc && acc->isActive()) {
+        if (tx.GetType() == TransactionType::TOPUP) {
+            acc->deposit(tx.GetAmount());
+        } else {
+            if (!acc->hasSufficientBalance(tx.GetAmount())) {
+                tx.reject();
+                assessment.setDecision(DecisionAction::BLOCK);
+                return false;
+            }
+            acc->withdraw(tx.GetAmount());
+        }
+        tx.approve();
+        assessment.setDecision(DecisionAction::APPROVE);
+        account_dal.saveToFile(dataFile("accounts.txt"));
+        return true;
+    }
+    tx.sendToReview();
+    assessment.setDecision(DecisionAction::REVIEW);
+    review_queue.push(assessment);
+    return false;
 }
 
 void TransactionService::addRule(IFraudRule* rule) {
@@ -44,8 +110,8 @@ TransactionResult TransactionService::processTransaction(Transaction& tx, Accoun
         return res;
     }
 
-    // 3. Kiểm tra số dư tài khoản
-    if (!acc.hasSufficientBalance(tx.GetAmount())) {
+    // 3. Kiểm tra số dư tài khoản (bỏ qua nếu là nạp tiền TOPUP)
+    if (tx.GetType() != TransactionType::TOPUP && !acc.hasSufficientBalance(tx.GetAmount())) {
         res.success = false;
         res.action = DecisionAction::BLOCK;
         res.message = "Lỗi: Số dư không đủ để thực hiện giao dịch!";
@@ -64,10 +130,15 @@ TransactionResult TransactionService::processTransaction(Transaction& tx, Accoun
 
     // 6. Thực thi kết quả tài chính
     if (action == DecisionAction::APPROVE) {
-        acc.withdraw(tx.GetAmount()); // Trừ tiền tài khoản
+        if (tx.GetType() == TransactionType::TOPUP) {
+            acc.deposit(tx.GetAmount());
+            res.message = "Giao dịch nạp tiền được CHẤP THUẬN (APPROVE). Đã cộng tiền thành công!";
+        } else {
+            acc.withdraw(tx.GetAmount()); // Trừ tiền tài khoản
+            res.message = "Giao dịch được CHẤP THUẬN (APPROVE). Đã trừ tiền thành công!";
+        }
         tx.approve();
         res.success = true;
-        res.message = "Giao dịch được CHẤP THUẬN (APPROVE). Đã trừ tiền thành công!";
     } else if (action == DecisionAction::CHALLENGE) {
         tx.challenge();
         review_queue.push(assessment);
@@ -117,7 +188,7 @@ TransactionResult TransactionService::processTransaction(Transaction& tx) {
 
     // 4. Đồng bộ dữ liệu xuống đĩa nếu giao dịch thành công
     if (res.success) {
-        account_dal.saveToFile("data/accounts.txt");
+        account_dal.saveToFile(dataFile("accounts.txt"));
     }
 
     return res;

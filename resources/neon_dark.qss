@@ -511,17 +511,52 @@ QPushButton#btnScenarioHighAmount:hover {
 }
 
 /* --- 7. INPUTS & COMBOBOX --- */
-QLineEdit, QTextEdit, QPlainTextEdit, QDoubleSpinBox {
+QLineEdit, QTextEdit, QPlainTextEdit, QDoubleSpinBox, QSpinBox {
     background-color: #091024;
     color: #F1F5F9;
     border: 1px solid #1E3A8A;
     border-radius: 8px;
-    padding: 7px 10px;
+    padding: 6px 10px;
 }
 
-QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QDoubleSpinBox:focus {
+QLineEdit:focus, QTextEdit:focus, QPlainTextEdit:focus, QDoubleSpinBox:focus, QSpinBox:focus {
     border: 1px solid #00F0FF;
     background-color: #0C1633;
+}
+
+QCheckBox {
+    color: #E2E8F0;
+    spacing: 8px;
+}
+
+QCheckBox::indicator {
+    width: 16px;
+    height: 16px;
+    border: 1px solid #1E3A8A;
+    border-radius: 4px;
+    background-color: #091024;
+}
+
+QCheckBox::indicator:checked {
+    background-color: #00E5FF;
+    border: 1px solid #67F3FF;
+}
+
+QProgressBar {
+    background-color: #091024;
+    border: 1px solid #1E3A8A;
+    border-radius: 6px;
+    height: 14px;
+    text-align: center;
+    color: #F8FAFC;
+    font-family: "JetBrains Mono", "Consolas", monospace;
+    font-size: 10px;
+    font-weight: 700;
+}
+
+QProgressBar::chunk {
+    background-color: #00E5FF;
+    border-radius: 5px;
 }
 
 QTextEdit#txtReviewDetail_ {

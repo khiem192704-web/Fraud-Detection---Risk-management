@@ -13,6 +13,8 @@ private:
     std::vector<double>weights;
     // TODO 4: Danh sách tên các đặc trưng (amount, velocity, device_risk,...)
     std::vector<std::string>feature_names;
+    double optimal_threshold{0.9919};
+    bool loaded_from_file{false};
 public:
     // TODO 5: Các hàm khởi tạo (Constructor mặc định và Constructor nạp trước trọng số)
     NativeMLPredictor();
@@ -28,4 +30,9 @@ public:
     void setReady(bool state);
     const std::string& getModelName() const;
     const std::string& getModelVersion() const;
+    double getBias() const { return bias; }
+    const std::vector<double>& getWeights() const { return weights; }
+    const std::vector<std::string>& getFeatureNames() const { return feature_names; }
+    double getOptimalThreshold() const { return optimal_threshold; }
+    bool isLoadedFromFile() const { return loaded_from_file; }
 };

@@ -32,7 +32,7 @@ double HighAmountRule::getRiskContribution() const {
 }
 bool HighAmountRule::evaluate(
     const Transaction& tx,
-    const Customer& /*customer*/,
+    const Customer& customer,
     FraudAlert& out_alert
 ){
     // TODO 6: Thẩm định số tiền giao dịch:
@@ -52,18 +52,38 @@ bool HighAmountRule::evaluate(
     //
     // Gợi ý:
     double amount = tx.GetAmount();
-    if (amount >= max_amount_threshold) {
+    const std::string& custId = customer.getCustomerId();
+    bool multiplier_triggered = false;
+    double avg = 0.0;
+    auto it = customer_amount_stats.find(custId);
+    if (it != customer_amount_stats.end() && it->second.second >= 2) {
+        avg = it->second.first / it->second.second;
+        if (avg > 0.0 && multiplier_threshold > 0.0 && amount >= avg * multiplier_threshold) {
+            multiplier_triggered = true;
+        }
+    }
+
+    if (amount >= max_amount_threshold || multiplier_triggered) {
+        std::string reason = (amount >= max_amount_threshold)
+            ? ("Số tiền giao dịch vượt ngưỡng an toàn : $" + std::to_string(amount))
+            : ("Số tiền giao dịch đột biến gấp " + std::to_string(multiplier_threshold) + "x trung bình ($" + std::to_string(avg) + ")");
         out_alert = FraudAlert(
             "ALT_" + tx.GetTransactionID() + "_AMT",
             tx.GetTransactionID(),
             getId(),
             getName(),
-            "Số tiền giao dịch vượt ngưỡng an toàn : $" + std::to_string(amount),
+            reason,
             getCategory(),
             getRiskContribution(),
             RiskLevel::HIGH
         );
         return true;
+    }
+
+    if (!custId.empty() && amount > 0.0) {
+        auto& stat = customer_amount_stats[custId];
+        stat.first += amount;
+        stat.second += 1;
     }
     return false;
 }

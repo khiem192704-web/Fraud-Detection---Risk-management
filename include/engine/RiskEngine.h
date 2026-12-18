@@ -43,7 +43,12 @@ private:
 
 public:
     explicit RiskEngine(const RiskPolicy& custom_policy = RiskPolicy());
+    explicit RiskEngine(const std::string& model_path, const RiskPolicy& custom_policy = RiskPolicy());
+    RiskEngine(const RiskEngine&) = delete;
+    RiskEngine& operator=(const RiskEngine&) = delete;
     ~RiskEngine();
+
+    bool reloadModel(const std::string& model_path);
 
     void registerRule(IFraudRule* rule);
     int getRuleCount() const;
@@ -55,6 +60,7 @@ public:
     BlacklistRule* getBlacklistRule();
 
     NativeMLPredictor& getMLPredictor() { return ml_predictor; }
+    const NativeMLPredictor& getMLPredictor() const { return ml_predictor; }
     FeatureExtractor& getFeatureExtractor() { return feature_extractor; }
 
     // Thẩm định rủi ro tự chủ: Tự trích xuất 4 đặc trưng và suy luận điểm ML
