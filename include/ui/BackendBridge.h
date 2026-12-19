@@ -5,7 +5,9 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QHash>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QString>
@@ -136,6 +138,7 @@ struct MLWeightsRecord {
     double wVelocity = 0.68;
     double wDistance = 0.00041;
     double wDeviceRisk = 1.85;
+    double optimalThreshold = 0.5;
 
     double predictProbability(double amount, int velocity, double distanceKm, bool isDeviceRisk) const {
         const double z = bias
@@ -205,8 +208,21 @@ public:
     int countApproved = 0;
     int countReview = 0;
     int countBlocked = 0;
+    int csvTotalRows = 0;
+    int csvFraudRows = 0;
     int txCounter = 1;
     int alertCounter = 1;
+
+    void reloadMLAndDataset() {
+        loadMLWeights();
+        loadTransactionsFromFile();
+    }
+
+    QString projectRootPath() const {
+        QDir dataDir = QFileInfo(resolveEpfdDataPath("model_weights.json")).dir();
+        dataDir.cdUp();
+        return dataDir.absolutePath();
+    }
 
     bool isRuleEnabled(const QString& key) const {
         for (const auto& r : rules) {
@@ -688,7 +704,16 @@ private:
         if (!doc.isObject()) return;
         const QJsonObject root = doc.object();
         if (root.contains("bias")) mlWeights.bias = root["bias"].toDouble(mlWeights.bias);
-        if (root.contains("features") && root["features"].isObject()) {
+        if (root.contains("optimal_threshold")) {
+            mlWeights.optimalThreshold = root["optimal_threshold"].toDouble(mlWeights.optimalThreshold);
+        }
+        if (root.contains("weights") && root["weights"].isArray()) {
+            const QJsonArray w = root["weights"].toArray();
+            if (w.size() >= 1) mlWeights.wAmount     = w[0].toDouble(mlWeights.wAmount);
+            if (w.size() >= 2) mlWeights.wVelocity   = w[1].toDouble(mlWeights.wVelocity);
+            if (w.size() >= 3) mlWeights.wDistance   = w[2].toDouble(mlWeights.wDistance);
+            if (w.size() >= 4) mlWeights.wDeviceRisk = w[3].toDouble(mlWeights.wDeviceRisk);
+        } else if (root.contains("features") && root["features"].isObject()) {
             const QJsonObject feat = root["features"].toObject();
             mlWeights.wAmount     = feat["amount"].toDouble(mlWeights.wAmount);
             mlWeights.wVelocity   = feat["velocity_count"].toDouble(mlWeights.wVelocity);
@@ -696,6 +721,7 @@ private:
             mlWeights.wDeviceRisk = feat["is_device_risk"].toDouble(mlWeights.wDeviceRisk);
         }
         mlWeights.loadedFromFile = true;
+        txService_.getRiskEngine().getMLPredictor().loadModel(mlWeights.modelPath.toStdString());
     }
 
     void initRules() {
@@ -825,6 +851,8 @@ private:
         countApproved = 0;
         countReview = 0;
         countBlocked = 0;
+        csvTotalRows = 0;
+        csvFraudRows = 0;
         txCounter = 1;
         alertCounter = 1;
 
@@ -861,6 +889,8 @@ private:
             const double distanceKm = (cols.size() > 19) ? cols[19].toDouble() : 10.0;
             const bool devRisk = (cols.size() > 20) ? (cols[20].toInt() != 0) : false;
             const int isFraud = (cols.size() > 21) ? cols[21].toInt() : 0;
+            csvTotalRows++;
+            if (isFraud == 1) csvFraudRows++;
 
             double ruleScore = 0.0;
             QStringList reasons;
