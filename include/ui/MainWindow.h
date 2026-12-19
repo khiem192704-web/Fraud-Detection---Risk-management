@@ -8,10 +8,12 @@
 #include <QAction>
 #include <QButtonGroup>
 #include <QComboBox>
+#include <QFileSystemWatcher>
 #include <QFrame>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMainWindow>
+#include <QProcess>
 #include <QPushButton>
 #include <QStackedWidget>
 #include <QTableWidget>
@@ -80,6 +82,8 @@ private:
     void refreshCustomersTable();
     void refreshLinkedAccountsTable(const QString& customerId);
     void refreshBlacklistTables();
+    void refreshMlPage();
+    void triggerTrainModel(bool silent = false);
     QString selectedCustomerId() const;
     QString selectedAccountId() const;
 
@@ -193,6 +197,23 @@ private:
     // Page 4 — ML & Dataset
     QLabel* lblP4Title_          = nullptr;
     QLabel* lblP4Sub_            = nullptr;
+    QLabel* lblMlThreshold_      = nullptr;
+    QLabel* lblMlDatasetRows_    = nullptr;
+    QLabel* lblMlNormalRows_     = nullptr;
+    QLabel* lblMlFraudRows_      = nullptr;
+    QLabel* lblMlFraudRate_      = nullptr;
+    QLabel* lblMlEq1_            = nullptr;
+    QLabel* lblMlWAmount_        = nullptr;
+    QLabel* lblMlWVelocity_      = nullptr;
+    QLabel* lblMlWDistance_      = nullptr;
+    QLabel* lblMlWDeviceRisk_    = nullptr;
+    QLabel* lblMlTrainStatus_    = nullptr;
+    QPushButton* btnRetrainMl_   = nullptr;
+    QPushButton* btnReloadMl_    = nullptr;
+    QProcess* mlTrainProcess_    = nullptr;
+    bool mlRetrainPending_       = false;
+    bool mlSilentTrain_          = false;
+    QFileSystemWatcher* csvWatcher_ = nullptr;
 };
 
 #endif // EPFD_UI_MAINWINDOW_H
