@@ -10,10 +10,12 @@
 #include <QCheckBox>
 #include <QComboBox>
 #include <QDoubleSpinBox>
+#include <QFileSystemWatcher>
 #include <QFrame>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMainWindow>
+#include <QProcess>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QStackedWidget>
@@ -91,6 +93,8 @@ private:
     void refreshBlacklistTables();
     void refreshMlDatasetPage();
     void promptOtpIfChallenge(TransactionRowRecord& tx);
+    void refreshMlPage();
+    void triggerTrainModel(bool silent = false);
     QString selectedCustomerId() const;
     QString selectedAccountId() const;
 
@@ -230,7 +234,22 @@ private:
     QLabel* lblDsNormalVal_      = nullptr;
     QLabel* lblDsFraudVal_       = nullptr;
     QLabel* lblDsRateVal_        = nullptr;
+    QLabel* lblMlThreshold_      = nullptr;
+    QLabel* lblMlDatasetRows_    = nullptr;
+    QLabel* lblMlNormalRows_     = nullptr;
+    QLabel* lblMlFraudRows_      = nullptr;
+    QLabel* lblMlFraudRate_      = nullptr;
+    QLabel* lblMlWAmount_        = nullptr;
+    QLabel* lblMlWVelocity_      = nullptr;
+    QLabel* lblMlWDistance_      = nullptr;
+    QLabel* lblMlWDeviceRisk_    = nullptr;
+    QLabel* lblMlTrainStatus_    = nullptr;
     QPushButton* btnReloadMl_    = nullptr;
+    QPushButton* btnRetrainMl_   = nullptr;
+    QProcess* mlTrainProcess_    = nullptr;
+    bool mlRetrainPending_       = false;
+    bool mlSilentTrain_          = false;
+    QFileSystemWatcher* csvWatcher_ = nullptr;
     QVector<QLabel*> mlFeatWeightLabels_;
 };
 

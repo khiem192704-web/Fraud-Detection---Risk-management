@@ -79,6 +79,74 @@ MainWindow::MainWindow(GuiAuthAdapter* authService, QWidget* parent)
     refreshReviewQueueTable();
     refreshBlacklistTables();
     refreshMlDatasetPage();
+    refreshMlPage();
+
+    mlTrainProcess_ = new QProcess(this);
+    connect(mlTrainProcess_, QOverload<int, QProcess::ExitStatus>::of(&QProcess::finished),
+            this, [this](int exitCode, QProcess::ExitStatus exitStatus) {
+        if (btnRetrainMl_) btnRetrainMl_->setEnabled(true);
+        if (exitStatus == QProcess::NormalExit && exitCode == 0) {
+            state_.reloadMLAndDataset();
+            refreshMlPage();
+            refreshDashboardWidgets();
+            if (lblMlTrainStatus_) {
+                lblMlTrainStatus_->setText(
+                    QString("Đã huấn luyện lại (%1) — bias=%2, thr=%3")
+                        .arg(QDateTime::currentDateTime().toString("HH:mm:ss"))
+                        .arg(state_.mlWeights.bias, 0, 'f', 4)
+                        .arg(state_.mlWeights.optimalThreshold, 0, 'f', 4));
+                lblMlTrainStatus_->setStyleSheet("color: #00FF9D; font-size: 11px;");
+            }
+            if (!mlSilentTrain_) {
+                QMessageBox::information(
+                    this,
+                    "ML Training Complete",
+                    QString("Đã chạy train_model.py và cập nhật trọng số mới!\n"
+                            "bias = %1\n"
+                            "w_amount = %2, w_velocity = %3\n"
+                            "w_distance = %4, w_device_risk = %5\n"
+                            "optimal_threshold = %6")
+                        .arg(state_.mlWeights.bias, 0, 'f', 4)
+                        .arg(state_.mlWeights.wAmount, 0, 'f', 4)
+                        .arg(state_.mlWeights.wVelocity, 0, 'f', 4)
+                        .arg(state_.mlWeights.wDistance, 0, 'f', 4)
+                        .arg(state_.mlWeights.wDeviceRisk, 0, 'f', 4)
+                        .arg(state_.mlWeights.optimalThreshold, 0, 'f', 4));
+            }
+        } else {
+            const QString errText = QString::fromUtf8(mlTrainProcess_->readAllStandardError()).trimmed();
+            if (lblMlTrainStatus_) {
+                lblMlTrainStatus_->setText(QString("Lỗi train_model.py (exit %1)").arg(exitCode));
+                lblMlTrainStatus_->setStyleSheet("color: #FF4D6D; font-size: 11px;");
+            }
+            if (!mlSilentTrain_) {
+                QMessageBox::warning(
+                    this,
+                    "ML Training Failed",
+                    errText.isEmpty() ? QString("train_model.py thoát với mã %1.").arg(exitCode) : errText);
+            }
+        }
+        mlSilentTrain_ = false;
+        if (mlRetrainPending_) {
+            mlRetrainPending_ = false;
+            triggerTrainModel(true);
+        }
+    });
+
+    csvWatcher_ = new QFileSystemWatcher(this);
+    const QString csvPath = resolveEpfdDataPath("transactions.csv");
+    if (QFile::exists(csvPath)) {
+        csvWatcher_->addPath(csvPath);
+    }
+    connect(csvWatcher_, &QFileSystemWatcher::fileChanged, this, [this, csvPath](const QString&) {
+        if (QFile::exists(csvPath) && !csvWatcher_->files().contains(csvPath)) {
+            csvWatcher_->addPath(csvPath);
+        }
+        state_.reloadMLAndDataset();
+        refreshMlPage();
+        refreshDashboardWidgets();
+        triggerTrainModel(true);
+    });
 
     connect(&I18n::instance(), &I18n::languageChanged, this, &MainWindow::retranslateUi);
 
@@ -1107,7 +1175,7 @@ QWidget* MainWindow::createMlDatasetPage() {
     auto* statsRow = new QHBoxLayout();
     statsRow->setSpacing(12);
 
-    auto makeMetric = [&](const QString& label, const QString& val, const QString& colorHex) -> QFrame* {
+    auto makeMetric = [&](const QString& label, const QString& val, const QString& colorHex, QLabel** outVal = nullptr) -> QFrame* {
         auto* c = new QFrame(page);
         c->setProperty("card", true);
         auto* l = new QVBoxLayout(c);
@@ -1119,54 +1187,46 @@ QWidget* MainWindow::createMlDatasetPage() {
         lv->setStyleSheet(QString("color: %1; font-family: 'JetBrains Mono', Consolas; font-size: 16px; font-weight: 800;").arg(colorHex));
         l->addWidget(lt);
         l->addWidget(lv);
+        if (outVal) *outVal = lv;
         return c;
     };
 
     statsRow->addWidget(makeMetric("Algorithm", "Logistic Regression (C++17)", NeonTheme::NEON_CYAN), 1);
-    statsRow->addWidget(makeMetric("Weights Source", state_.mlModelPath(), NeonTheme::NEON_EMERALD), 1);
-    auto* threshCard = new QFrame(page);
-    threshCard->setProperty("card", true);
-    {
-        auto* l = new QVBoxLayout(threshCard);
-        l->setContentsMargins(16, 14, 16, 14);
-        l->setSpacing(6);
-        auto* lt = new QLabel("Optimal Threshold (JSON)", threshCard);
-        lt->setProperty("role", "subtitle");
-        lblMlThreshVal_ = new QLabel(QString::number(state_.mlOptimalThreshold(), 'f', 4), threshCard);
-        lblMlThreshVal_->setStyleSheet(QString("color: %1; font-family: 'JetBrains Mono', Consolas; font-size: 16px; font-weight: 800;").arg(NeonTheme::NEON_AMBER));
-        l->addWidget(lt);
-        l->addWidget(lblMlThreshVal_);
-    }
-    statsRow->addWidget(threshCard, 1);
+    statsRow->addWidget(makeMetric("Weights Source", state_.mlWeights.modelPath, NeonTheme::NEON_EMERALD), 2);
+    statsRow->addWidget(makeMetric("Optimal Threshold (JSON)", QString::number(state_.mlWeights.optimalThreshold, 'f', 4), NeonTheme::NEON_AMBER, &lblMlThreshold_), 1);
     vl->addLayout(statsRow);
 
-    // Thẻ Thống kê Dataset thật (transactions.csv)
-    auto* dsRow = new QHBoxLayout();
-    dsRow->setSpacing(12);
-    auto makeDsCard = [&](const QString& label, QLabel*& valOut, const QString& colorHex) -> QFrame* {
-        auto* c = new QFrame(page);
-        c->setProperty("subcard", true);
-        auto* l = new QVBoxLayout(c);
-        l->setContentsMargins(14, 10, 14, 10);
-        l->setSpacing(4);
-        auto* lt = new QLabel(label, c);
-        lt->setProperty("role", "muted");
-        valOut = new QLabel("0", c);
-        valOut->setStyleSheet(QString("color: %1; font-family: 'JetBrains Mono', Consolas; font-size: 16px; font-weight: 800;").arg(colorHex));
-        l->addWidget(lt);
-        l->addWidget(valOut);
-        return c;
-    };
-    dsRow->addWidget(makeDsCard("Dataset Rows (CSV)", lblDsTotalVal_, NeonTheme::NEON_CYAN), 1);
-    dsRow->addWidget(makeDsCard("Normal Rows", lblDsNormalVal_, NeonTheme::NEON_EMERALD), 1);
-    dsRow->addWidget(makeDsCard("Fraud / Blocked Rows", lblDsFraudVal_, NeonTheme::NEON_CRIMSON), 1);
-    dsRow->addWidget(makeDsCard("Fraud Rate", lblDsRateVal_, NeonTheme::NEON_AMBER), 1);
-    btnReloadMl_ = new QPushButton("Reload Model & CSV", page);
-    btnReloadMl_->setProperty("variant", "primary");
-    btnReloadMl_->setCursor(Qt::PointingHandCursor);
-    connect(btnReloadMl_, &QPushButton::clicked, this, &MainWindow::handleReloadMlModel);
-    dsRow->addWidget(btnReloadMl_);
-    vl->addLayout(dsRow);
+    // Hàng thống kê Dataset CSV + Nút Train & Reload
+    auto* dataRow = new QHBoxLayout();
+    dataRow->setSpacing(12);
+    dataRow->addWidget(makeMetric("Dataset Rows (CSV)", "0", NeonTheme::NEON_CYAN, &lblMlDatasetRows_), 1);
+    dataRow->addWidget(makeMetric("Normal Rows", "0", NeonTheme::NEON_EMERALD, &lblMlNormalRows_), 1);
+    dataRow->addWidget(makeMetric("Fraud / Blocked Rows", "0", NeonTheme::NEON_CRIMSON, &lblMlFraudRows_), 1);
+    dataRow->addWidget(makeMetric("Fraud Rate", "0.00%", NeonTheme::NEON_AMBER, &lblMlFraudRate_), 1);
+
+    auto* actionBox = new QVBoxLayout();
+    actionBox->setSpacing(6);
+    btnRetrainMl_ = new QPushButton("Train lại Model (train_model.py)", page);
+    btnRetrainMl_->setProperty("variant", "primary");
+    btnRetrainMl_->setMinimumHeight(34);
+    btnReloadMl_ = new QPushButton("Nạp lại Model & CSV", page);
+    btnReloadMl_->setMinimumHeight(30);
+    lblMlTrainStatus_ = new QLabel("Tự động cập nhật khi dữ liệu thay đổi", page);
+    lblMlTrainStatus_->setStyleSheet("color: #94A3B8; font-size: 11px;");
+    actionBox->addWidget(btnRetrainMl_);
+    actionBox->addWidget(btnReloadMl_);
+    actionBox->addWidget(lblMlTrainStatus_);
+    dataRow->addLayout(actionBox);
+    vl->addLayout(dataRow);
+
+    connect(btnRetrainMl_, &QPushButton::clicked, this, [this]() {
+        triggerTrainModel(false);
+    });
+    connect(btnReloadMl_, &QPushButton::clicked, this, [this]() {
+        state_.reloadMLAndDataset();
+        refreshMlPage();
+        refreshDashboardWidgets();
+    });
 
     // Thẻ Công thức Sigmoid & Trọng số
     auto* formulaCard = new QFrame(page);
@@ -1211,12 +1271,16 @@ QWidget* MainWindow::createMlDatasetPage() {
 
     auto* grid = new QGridLayout();
     grid->setSpacing(12);
-    struct FeatMeta { QString name; QString desc; };
+    struct FeatMeta { QString name; QLabel** weightLbl; QString desc; };
     const QVector<FeatMeta> feats = {
-        {"amount",          "Giá trị giao dịch tính bằng USD. Giao dịch vượt ngưỡng lớn làm tăng mạnh log-odds gian lận."},
-        {"velocity_count",  "Số lượng giao dịch trong cửa sổ trượt 60 giây (Deque sliding window)."},
-        {"geo_distance_km", "Khoảng cách địa lý tính theo công thức Haversine giữa vị trí hiện tại và lịch sử gần nhất."},
-        {"is_device_risk",  "Cờ nhị phân (0/1) đánh dấu máy ảo (is_virtual) hoặc thiết bị có dấu hiệu tấn công (is_hacker)."}
+        {"amount",          &lblMlWAmount_,
+         "Giá trị giao dịch tính bằng USD. Giao dịch vượt ngưỡng lớn làm tăng mạnh log-odds gian lận."},
+        {"velocity_count",  &lblMlWVelocity_,
+         "Số lượng giao dịch trong cửa sổ trượt 60 giây (Deque sliding window)."},
+        {"geo_distance_km", &lblMlWDistance_,
+         "Khoảng cách địa lý tính theo công thức Haversine giữa vị trí hiện tại và lịch sử gần nhất."},
+        {"is_device_risk",  &lblMlWDeviceRisk_,
+         "Cờ nhị phân (0/1) đánh dấu máy ảo (is_virtual) hoặc thiết bị có dấu hiệu tấn công (is_hacker)."}
     };
 
     mlFeatWeightLabels_.clear();
@@ -1230,8 +1294,9 @@ QWidget* MainWindow::createMlDatasetPage() {
         auto* top = new QHBoxLayout();
         auto* n = new QLabel(feats[i].name, fc);
         n->setProperty("badge", "feature");
-        auto* w = new QLabel("w = 0", fc);
+        auto* w = new QLabel("w = 0.0000", fc);
         w->setProperty("role", "monoValue");
+        if (feats[i].weightLbl) *(feats[i].weightLbl) = w;
         mlFeatWeightLabels_.push_back(w);
         top->addWidget(n);
         top->addStretch();
@@ -1556,6 +1621,7 @@ void MainWindow::handleRunDemoScenario(int scenarioId) {
     refreshReviewQueueTable();
     refreshCustomersTable();
     refreshMlDatasetPage();
+    triggerTrainModel(true);
 
     QMessageBox::information(
         this,
@@ -1943,6 +2009,7 @@ void MainWindow::handleAccountDeposit() {
     refreshPriorityAlerts();
     refreshReviewQueueTable();
     refreshMlDatasetPage();
+    triggerTrainModel(true);
 }
 
 void MainWindow::handleAccountWithdraw() {
@@ -1979,6 +2046,7 @@ void MainWindow::handleAccountWithdraw() {
     refreshPriorityAlerts();
     refreshReviewQueueTable();
     refreshMlDatasetPage();
+    triggerTrainModel(true);
 }
 
 void MainWindow::handleAccountFreeze() {
@@ -2046,6 +2114,7 @@ void MainWindow::handleReviewQueueApprove() {
     refreshReviewQueueTable();
     refreshRecentTable();
     refreshDashboardWidgets();
+    triggerTrainModel(true);
     QMessageBox::information(this, TR("btn_override_ok"),
                              QString("Đã ghi đè phê duyệt giao dịch %1 (đã đồng bộ PriorityQueue).").arg(txId));
 }
@@ -2061,6 +2130,7 @@ void MainWindow::handleReviewQueueConfirmFraud() {
     refreshCustomersTable();
     refreshBlacklistTables();
     refreshDashboardWidgets();
+    triggerTrainModel(true);
     QMessageBox::warning(this, TR("btn_confirm_fraud"),
                          QString("Đã xác nhận gian lận %1, đóng băng tài khoản & đặt BANNED cho %2.").arg(txId, cid));
 }
@@ -2348,4 +2418,65 @@ void MainWindow::retranslateUi() {
     lblP4Title_->setText(TR("p4_title"));
     lblP4Sub_->setText(TR("p4_sub"));
     if (btnReloadMl_) btnReloadMl_->setText(TR("btn_reload_ml"));
+}
+
+void MainWindow::refreshMlPage() {
+    if (lblMlThreshold_) {
+        lblMlThreshold_->setText(QString::number(state_.mlWeights.optimalThreshold, 'f', 4));
+    }
+    const int totalRows = state_.csvTotalRows;
+    const int fraudRows = state_.csvFraudRows;
+    const int normalRows = std::max(0, totalRows - fraudRows);
+    const double fraudRate = (totalRows > 0) ? (100.0 * static_cast<double>(fraudRows) / static_cast<double>(totalRows)) : 0.0;
+
+    if (lblMlDatasetRows_) lblMlDatasetRows_->setText(QString::number(totalRows));
+    if (lblMlNormalRows_)  lblMlNormalRows_->setText(QString::number(normalRows));
+    if (lblMlFraudRows_)   lblMlFraudRows_->setText(QString::number(fraudRows));
+    if (lblMlFraudRate_)   lblMlFraudRate_->setText(QString("%1%").arg(fraudRate, 0, 'f', 2));
+
+    if (lblMlEq1_) {
+        lblMlEq1_->setText(
+            QString("z = %1 + (%2 · amount) + (%3 · velocity_count) + (%4 · geo_distance_km) + (%5 · is_device_risk)")
+                .arg(state_.mlWeights.bias, 0, 'f', 4)
+                .arg(state_.mlWeights.wAmount, 0, 'f', 4)
+                .arg(state_.mlWeights.wVelocity, 0, 'f', 4)
+                .arg(state_.mlWeights.wDistance, 0, 'f', 4)
+                .arg(state_.mlWeights.wDeviceRisk, 0, 'f', 4));
+    }
+    if (lblMlWAmount_)     lblMlWAmount_->setText(QString("w = %1").arg(state_.mlWeights.wAmount, 0, 'f', 4));
+    if (lblMlWVelocity_)   lblMlWVelocity_->setText(QString("w = %1").arg(state_.mlWeights.wVelocity, 0, 'f', 4));
+    if (lblMlWDistance_)   lblMlWDistance_->setText(QString("w = %1").arg(state_.mlWeights.wDistance, 0, 'f', 4));
+    if (lblMlWDeviceRisk_) lblMlWDeviceRisk_->setText(QString("w = %1").arg(state_.mlWeights.wDeviceRisk, 0, 'f', 4));
+}
+
+void MainWindow::triggerTrainModel(bool silent) {
+    if (!mlTrainProcess_) return;
+    if (mlTrainProcess_->state() != QProcess::NotRunning) {
+        mlRetrainPending_ = true;
+        if (!silent) mlSilentTrain_ = false;
+        return;
+    }
+
+    const QString rootDir = state_.projectRootPath();
+    const QString scriptPath = QDir(rootDir).filePath("python/train_model.py");
+    if (!QFile::exists(scriptPath)) {
+        if (!silent) {
+            QMessageBox::warning(this, "ML Training", "Không tìm thấy python/train_model.py");
+        }
+        return;
+    }
+
+    mlSilentTrain_ = silent;
+    if (btnRetrainMl_) btnRetrainMl_->setEnabled(false);
+    if (lblMlTrainStatus_) {
+        lblMlTrainStatus_->setText("Đang chạy python/train_model.py...");
+        lblMlTrainStatus_->setStyleSheet("color: #F59E0B; font-size: 11px;");
+    }
+
+    QString pythonExe = "C:/Program Files/Python313/python.exe";
+    if (!QFile::exists(pythonExe)) {
+        pythonExe = "python";
+    }
+    mlTrainProcess_->setWorkingDirectory(rootDir);
+    mlTrainProcess_->start(pythonExe, {scriptPath});
 }

@@ -7,11 +7,11 @@
         "is_device_risk"
     ],
     "weights": [
-        0.0017,
-        2.6776,
-        0.002,
-        6.8463
+        0.0006,
+        0.9717,
+        0.0078,
+        2.9001
     ],
-    "bias": -12.7211,
-    "optimal_threshold": 0.9919
+    "bias": -5.2476,
+    "optimal_threshold": 0.9989
 }
