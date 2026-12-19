@@ -48,8 +48,8 @@ bool NativeMLPredictor::loadModel(const std::string& filepath) {
     while (std::getline(file, line)) {
         if (line.find("\"bias\":") != std::string::npos) {
             size_t pos = line.find(':');
-            this->bias = std::stod(line.substr(pos + 1));
-        }
+            this->bias = std::stod(line.substr(pos + 1));//chuyển chuỗi thành double
+        }//std::stod tự bỏ khoảng trắng đầu và tự dừng khi gặp dấu , cuối dòng
         if (line.find("\"weights\":") != std::string::npos) {
             in_weights = true;
             continue;
