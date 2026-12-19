@@ -125,6 +125,12 @@ private:
         en_["chart_trend_title"]  = "Transaction Trend (Valid vs Suspicious)";
         vi_["chart_donut_title"]  = "Phân bố quyết định";
         en_["chart_donut_title"]  = "Decision Distribution";
+        vi_["wave_live"]          = "Nhịp sóng (Live Wave)";
+        en_["wave_live"]          = "Live Wave (Oscillating)";
+        vi_["pulse_on"]           = "● Sóng động: BẬT";
+        en_["pulse_on"]           = "● Live Pulse: ON";
+        vi_["pulse_off"]          = "○ Sóng động: TẮT";
+        en_["pulse_off"]          = "○ Live Pulse: OFF";
         vi_["days_7"]             = "7 ngày qua";
         en_["days_7"]             = "Last 7 Days";
         vi_["days_30"]            = "30 ngày qua";

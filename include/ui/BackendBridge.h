@@ -4,12 +4,15 @@
 #include <QCoreApplication>
 #include <QDateTime>
 #include <QDir>
+#include <QDate>
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMap>
+#include <QPair>
 #include <QString>
 #include <QStringList>
 #include <QTextStream>
@@ -150,6 +153,12 @@ struct MLWeightsRecord {
     }
 };
 
+struct WaveBucket {
+    QString label;
+    int validCount = 0;
+    int suspiciousCount = 0;
+};
+
 class GuiAuthAdapter {
 public:
     GuiAuthAdapter() {
@@ -203,6 +212,8 @@ public:
     QVector<ReviewQueueItem> reviewQueue;
     QVector<BlacklistItemRecord> blacklistIps;
     QVector<BlacklistItemRecord> blacklistCards;
+    QMap<QDate, QPair<int, int>> dailyCounts; // date -> (valid, suspicious)
+    QVector<WaveBucket> waveBuckets;          // 24 sliding buckets cho Live Wave chart
 
     int countTotalSample = 0;
     int countApproved = 0;
@@ -412,6 +423,9 @@ public:
             }
         }
 
+        // Cập nhật dailyCounts và waveBuckets cho TrendChart thật
+        recordTrendPoint(now, tx.decision == "APPROVE");
+
         recentTransactions.prepend(tx);
         if (recentTransactions.size() > 100) recentTransactions.pop_back();
 
@@ -501,6 +515,8 @@ public:
             countApproved++;
         }
         countTotalSample++;
+
+        recordTrendPoint(now, tx.decision == "APPROVE");
 
         recentTransactions.prepend(tx);
         if (recentTransactions.size() > 100) recentTransactions.pop_back();
@@ -843,10 +859,29 @@ private:
         }
     }
 
+    void recordTrendPoint(const QDateTime& dt, bool isValid) {
+        auto& dayPair = dailyCounts[dt.date()];
+        if (isValid) dayPair.first += 1;
+        else dayPair.second += 1;
+
+        if (waveBuckets.isEmpty()) {
+            waveBuckets.push_back({dt.toString("HH:mm"), 0, 0});
+        }
+        auto& lastBucket = waveBuckets.last();
+        if (lastBucket.validCount + lastBucket.suspiciousCount >= 220) {
+            waveBuckets.push_back({dt.toString("HH:mm:ss"), 0, 0});
+            if (waveBuckets.size() > 24) waveBuckets.pop_front();
+        }
+        if (isValid) waveBuckets.last().validCount += 1;
+        else waveBuckets.last().suspiciousCount += 1;
+    }
+
     void loadTransactionsFromFile() {
         recentTransactions.clear();
         priorityAlerts.clear();
         reviewQueue.clear();
+        dailyCounts.clear();
+        waveBuckets.clear();
         countTotalSample = 0;
         countApproved = 0;
         countReview = 0;
@@ -866,6 +901,8 @@ private:
 
         QVector<TransactionRowRecord> tailRecent;
         QVector<FraudAlertRecord> tailAlerts;
+        struct CsvRowMini { QString label; bool isValid; };
+        QVector<CsvRowMini> allWaveRows;
 
         QTextStream in(&file);
         while (!in.atEnd()) {
@@ -936,6 +973,12 @@ private:
             }
             countTotalSample++;
 
+            const QDateTime dt = QDateTime::fromSecsSinceEpoch(epochSec);
+            auto& dayPair = dailyCounts[dt.date()];
+            if (decision == "APPROVE") dayPair.first += 1;
+            else dayPair.second += 1;
+            allWaveRows.push_back({dt.toString("MM-dd HH:mm"), decision == "APPROVE"});
+
             TransactionRowRecord row;
             row.txId = txId;
             row.timestamp = QDateTime::fromSecsSinceEpoch(epochSec).toString("HH:mm:ss");
@@ -1002,6 +1045,25 @@ private:
                  .arg(riskScore, 0, 'f', 1)
                  .arg(decision, row.primaryReason);
                 reviewQueue.push_back(rq);
+            }
+        }
+
+        // Chia dữ liệu thật thành 24 khung dao động đều nhau (Live Wave buckets)
+        if (!allWaveRows.isEmpty()) {
+            const int numBuckets = std::min(24, static_cast<int>(allWaveRows.size()));
+            const double step = static_cast<double>(allWaveRows.size()) / numBuckets;
+            for (int b = 0; b < numBuckets; ++b) {
+                const int start = static_cast<int>(std::floor(b * step));
+                const int end = std::min(static_cast<int>(allWaveRows.size()),
+                                         static_cast<int>(std::floor((b + 1) * step)));
+                if (start >= end) continue;
+                WaveBucket wb;
+                wb.label = QString("#%1").arg(b + 1);
+                for (int k = start; k < end; ++k) {
+                    if (allWaveRows[k].isValid) wb.validCount++;
+                    else wb.suspiciousCount++;
+                }
+                waveBuckets.push_back(wb);
             }
         }
 

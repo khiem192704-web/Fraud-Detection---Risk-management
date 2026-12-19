@@ -501,12 +501,25 @@ QWidget* MainWindow::createDashboardPage() {
     auto* trendHead = new QHBoxLayout();
     lblTrendTitle_ = new QLabel(trendCard);
     lblTrendTitle_->setProperty("role", "sectionTitle");
+    btnLivePulse_ = new QPushButton(trendCard);
+    btnLivePulse_->setCheckable(true);
+    btnLivePulse_->setChecked(true);
+    btnLivePulse_->setProperty("variant", "success");
+    btnLivePulse_->setCursor(Qt::PointingHandCursor);
+    connect(btnLivePulse_, &QPushButton::toggled, this, [this](bool on) {
+        trendChart_->setLivePulseEnabled(on);
+        btnLivePulse_->setText(on ? TR("pulse_on") : TR("pulse_off"));
+        btnLivePulse_->setProperty("variant", on ? "success" : "ghost");
+        btnLivePulse_->style()->unpolish(btnLivePulse_);
+        btnLivePulse_->style()->polish(btnLivePulse_);
+    });
     cmbDays_ = new QComboBox(trendCard);
-    cmbDays_->setFixedWidth(138);
+    cmbDays_->setFixedWidth(182);
     connect(cmbDays_, QOverload<int>::of(&QComboBox::currentIndexChanged),
             this, &MainWindow::handleDaysFilterChanged);
     trendHead->addWidget(lblTrendTitle_);
     trendHead->addStretch();
+    trendHead->addWidget(btnLivePulse_);
     trendHead->addWidget(cmbDays_);
     tcLayout->addLayout(trendHead);
 
@@ -1205,36 +1218,34 @@ void MainWindow::refreshDashboardWidgets() {
 void MainWindow::handleDaysFilterChanged(int index) {
     const bool isVi = (I18n::instance().language() == Language::VIETNAMESE);
     trendChart_->setLegendLabels(isVi ? "Hợp lệ" : "Valid", isVi ? "Đáng ngờ" : "Suspicious");
-    const double approved = static_cast<double>(state_.countApproved);
-    const double suspicious = static_cast<double>(state_.countReview + state_.countBlocked);
+    QStringList labels;
+    QVector<double> validSeries, suspSeries;
 
-    if (index == 1) {
-        const double avgWValid = std::max(1.0, approved / 4.5);
-        const double avgWSusp = std::max(1.0, suspicious / 4.5);
-        trendChart_->setSeries(
-            {"W1", "W2", "W3", "W4", "Now"},
-            {std::round(avgWValid * 0.88), std::round(avgWValid * 0.94),
-             std::round(avgWValid * 0.98), std::round(avgWValid * 1.02),
-             std::round(avgWValid * 1.08)},
-            {std::round(avgWSusp * 0.85), std::round(avgWSusp * 1.05),
-             std::round(avgWSusp * 0.82), std::round(avgWSusp * 0.96),
-             std::round(avgWSusp * 1.12)}
-        );
+    if (index <= 0 && !state_.waveBuckets.isEmpty()) {
+        trendChart_->setDualAxisEnabled(true);
+        for (const auto& wb : state_.waveBuckets) {
+            labels << wb.label;
+            validSeries.push_back(wb.validCount);
+            suspSeries.push_back(wb.suspiciousCount);
+        }
     } else {
-        const double avgDValid = std::max(1.0, approved / 7.0);
-        const double avgDSusp = std::max(1.0, suspicious / 7.0);
-        trendChart_->setSeries(
-            {"D-6", "D-5", "D-4", "D-3", "D-2", "D-1", "Today"},
-            {std::round(avgDValid * 0.86), std::round(avgDValid * 0.92),
-             std::round(avgDValid * 0.90), std::round(avgDValid * 0.98),
-             std::round(avgDValid * 0.96), std::round(avgDValid * 1.01),
-             std::round(avgDValid * 1.08)},
-            {std::round(avgDSusp * 0.78), std::round(avgDSusp * 0.95),
-             std::round(avgDSusp * 0.72), std::round(avgDSusp * 1.08),
-             std::round(avgDSusp * 0.98), std::round(avgDSusp * 0.90),
-             std::round(avgDSusp * 1.12)}
-        );
+        trendChart_->setDualAxisEnabled(true);
+        const int maxPoints = (index == 2) ? 30 : 7;
+        const auto keys = state_.dailyCounts.keys();
+        const int startIdx = std::max(0, static_cast<int>(keys.size()) - maxPoints);
+        for (int i = startIdx; i < keys.size(); ++i) {
+            labels << keys[i].toString("MM-dd");
+            const auto& p = state_.dailyCounts[keys[i]];
+            validSeries.push_back(p.first);
+            suspSeries.push_back(p.second);
+        }
     }
+    if (labels.size() < 2) {
+        labels = {"Start", "Now"};
+        validSeries = {0.0, static_cast<double>(state_.countApproved)};
+        suspSeries = {0.0, static_cast<double>(state_.countReview + state_.countBlocked)};
+    }
+    trendChart_->setSeries(labels, validSeries, suspSeries);
 }
 
 void MainWindow::refreshRecentTable() {
@@ -1787,11 +1798,14 @@ void MainWindow::retranslateUi() {
 
     lblTrendTitle_->setText(TR("chart_trend_title"));
     lblDonutTitle_->setText(TR("chart_donut_title"));
+    if (btnLivePulse_) {
+        btnLivePulse_->setText(btnLivePulse_->isChecked() ? TR("pulse_on") : TR("pulse_off"));
+    }
 
     const int curDayIdx = std::max(0, cmbDays_->currentIndex());
     cmbDays_->blockSignals(true);
     cmbDays_->clear();
-    cmbDays_->addItems({TR("days_7"), TR("days_30")});
+    cmbDays_->addItems({TR("wave_live"), TR("days_7"), TR("days_30")});
     cmbDays_->setCurrentIndex(curDayIdx);
     cmbDays_->blockSignals(false);
     handleDaysFilterChanged(curDayIdx);
