@@ -5,6 +5,7 @@
 
 #include <QAbstractButton>
 #include <QColor>
+#include <QEasingCurve>
 #include <QFont>
 #include <QLinearGradient>
 #include <QPainter>
@@ -14,6 +15,7 @@
 #include <QRectF>
 #include <QString>
 #include <QStringList>
+#include <QVariantAnimation>
 #include <QVector>
 #include <QWidget>
 #include <algorithm>
@@ -131,15 +133,49 @@ public:
     explicit TrendChartWidget(QWidget* parent = nullptr) : QWidget(parent) {
         setMinimumHeight(190);
         setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Expanding);
+
+        anim_ = new QVariantAnimation(this);
+        anim_->setDuration(420);
+        anim_->setEasingCurve(QEasingCurve::OutCubic);
+        connect(anim_, &QVariantAnimation::valueChanged, this, [this](const QVariant& val) {
+            const double t = val.toDouble();
+            auto lerpSeries = [t](const QVector<double>& from, const QVector<double>& to) -> QVector<double> {
+                if (from.size() != to.size()) return to;
+                QVector<double> out(to.size());
+                for (int i = 0; i < to.size(); ++i) {
+                    out[i] = from[i] + (to[i] - from[i]) * t;
+                }
+                return out;
+            };
+            valid_ = lerpSeries(startValid_, targetValid_);
+            suspicious_ = lerpSeries(startSuspicious_, targetSuspicious_);
+            update();
+        });
     }
 
     void setSeries(const QStringList& labels,
                    const QVector<double>& validSeries,
                    const QVector<double>& suspiciousSeries) {
         labels_ = labels;
-        valid_ = validSeries;
-        suspicious_ = suspiciousSeries;
-        update();
+        if (valid_.size() != validSeries.size() || suspicious_.size() != suspiciousSeries.size()) {
+            valid_ = validSeries;
+            suspicious_ = suspiciousSeries;
+            targetValid_ = validSeries;
+            targetSuspicious_ = suspiciousSeries;
+            update();
+            return;
+        }
+        if (valid_ == validSeries && suspicious_ == suspiciousSeries) {
+            return;
+        }
+        anim_->stop();
+        startValid_ = valid_;
+        startSuspicious_ = suspicious_;
+        targetValid_ = validSeries;
+        targetSuspicious_ = suspiciousSeries;
+        anim_->setStartValue(0.0);
+        anim_->setEndValue(1.0);
+        anim_->start();
     }
 
     void setLegendLabels(const QString& validLabel, const QString& suspiciousLabel) {
@@ -214,7 +250,8 @@ protected:
             pts.reserve(series.size());
             for (int i = 0; i < series.size(); ++i) {
                 double x = area.left() + (area.width() * i) / (series.size() - 1);
-                double y = area.bottom() - (series[i] / maxVal) * area.height();
+                double clampedVal = std::max(0.0, series[i]);
+                double y = area.bottom() - (clampedVal / maxVal) * area.height();
                 pts.push_back(QPointF(x, y));
             }
 
@@ -239,6 +276,7 @@ protected:
             grad.setColorAt(1.0, cBot);
             p.fillPath(fillPath, grad);
 
+            p.setBrush(Qt::NoBrush);
             QColor glow = color;
             glow.setAlpha(48);
             p.setPen(QPen(glow, 6.0, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
@@ -263,6 +301,11 @@ private:
     QStringList labels_;
     QVector<double> valid_;
     QVector<double> suspicious_;
+    QVector<double> startValid_;
+    QVector<double> startSuspicious_;
+    QVector<double> targetValid_;
+    QVector<double> targetSuspicious_;
+    QVariantAnimation* anim_ = nullptr;
     QString validLabel_ = "Hợp lệ";
     QString suspiciousLabel_ = "Đáng ngờ";
 };

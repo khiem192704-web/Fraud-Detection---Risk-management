@@ -1205,17 +1205,34 @@ void MainWindow::refreshDashboardWidgets() {
 void MainWindow::handleDaysFilterChanged(int index) {
     const bool isVi = (I18n::instance().language() == Language::VIETNAMESE);
     trendChart_->setLegendLabels(isVi ? "Hợp lệ" : "Valid", isVi ? "Đáng ngờ" : "Suspicious");
+    const double approved = static_cast<double>(state_.countApproved);
+    const double suspicious = static_cast<double>(state_.countReview + state_.countBlocked);
+
     if (index == 1) {
+        const double avgWValid = std::max(1.0, approved / 4.5);
+        const double avgWSusp = std::max(1.0, suspicious / 4.5);
         trendChart_->setSeries(
             {"W1", "W2", "W3", "W4", "Now"},
-            {1080, 1140, 1190, 1210, static_cast<double>(state_.countApproved / 4)},
-            {82, 96, 74, 88, static_cast<double>((state_.countReview + state_.countBlocked) / 4)}
+            {std::round(avgWValid * 0.88), std::round(avgWValid * 0.94),
+             std::round(avgWValid * 0.98), std::round(avgWValid * 1.02),
+             std::round(avgWValid * 1.08)},
+            {std::round(avgWSusp * 0.85), std::round(avgWSusp * 1.05),
+             std::round(avgWSusp * 0.82), std::round(avgWSusp * 0.96),
+             std::round(avgWSusp * 1.12)}
         );
     } else {
+        const double avgDValid = std::max(1.0, approved / 7.0);
+        const double avgDSusp = std::max(1.0, suspicious / 7.0);
         trendChart_->setSeries(
             {"D-6", "D-5", "D-4", "D-3", "D-2", "D-1", "Today"},
-            {610, 645, 632, 680, 672, 695, 710 + (state_.countApproved - 4612) * 12.0},
-            {42, 51, 38, 60, 54, 49, 58 + (state_.countReview + state_.countBlocked - 388) * 14.0}
+            {std::round(avgDValid * 0.86), std::round(avgDValid * 0.92),
+             std::round(avgDValid * 0.90), std::round(avgDValid * 0.98),
+             std::round(avgDValid * 0.96), std::round(avgDValid * 1.01),
+             std::round(avgDValid * 1.08)},
+            {std::round(avgDSusp * 0.78), std::round(avgDSusp * 0.95),
+             std::round(avgDSusp * 0.72), std::round(avgDSusp * 1.08),
+             std::round(avgDSusp * 0.98), std::round(avgDSusp * 0.90),
+             std::round(avgDSusp * 1.12)}
         );
     }
 }
