@@ -267,8 +267,7 @@ public:
     }
 
     void reloadMLAndDataset() {
-        loadMLWeights();
-        loadTransactionsFromFile();
+        reloadMLModel();
     }
 
     QString projectRootPath() const {
@@ -927,34 +926,6 @@ public:
     }
 
 private:
-    void loadMLWeights() {
-        QFile f(mlWeights.modelPath);
-        if (!f.open(QIODevice::ReadOnly)) return;
-        const QJsonDocument doc = QJsonDocument::fromJson(f.readAll());
-        if (!doc.isObject()) return;
-        const QJsonObject root = doc.object();
-        if (root.contains("bias")) mlWeights.bias = root["bias"].toDouble(mlWeights.bias);
-        if (root.contains("optimal_threshold")) {
-            mlWeights.optimalThreshold = root["optimal_threshold"].toDouble(mlWeights.optimalThreshold);
-        }
-        if (root.contains("weights") && root["weights"].isArray()) {
-            const QJsonArray w = root["weights"].toArray();
-            if (w.size() >= 1) mlWeights.wAmount     = w[0].toDouble(mlWeights.wAmount);
-            if (w.size() >= 2) mlWeights.wVelocity   = w[1].toDouble(mlWeights.wVelocity);
-            if (w.size() >= 3) mlWeights.wDistance   = w[2].toDouble(mlWeights.wDistance);
-            if (w.size() >= 4) mlWeights.wDeviceRisk = w[3].toDouble(mlWeights.wDeviceRisk);
-        } else if (root.contains("features") && root["features"].isObject()) {
-            const QJsonObject feat = root["features"].toObject();
-            mlWeights.wAmount     = feat["amount"].toDouble(mlWeights.wAmount);
-            mlWeights.wVelocity   = feat["velocity_count"].toDouble(mlWeights.wVelocity);
-            mlWeights.wDistance   = feat["geo_distance_km"].toDouble(mlWeights.wDistance);
-            mlWeights.wDeviceRisk = feat["is_device_risk"].toDouble(mlWeights.wDeviceRisk);
-        }
-        mlWeights.loadedFromFile = true;
-        txService_.getRiskEngine().getMLPredictor().loadModel(mlWeights.modelPath.toStdString());
-    }
-
-
     void initRules() {
         rules = {
             {"VelocityRule",   "RULE_001_VELOCITY",        "VelocityRule",

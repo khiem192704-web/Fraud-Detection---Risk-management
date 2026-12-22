@@ -5,6 +5,7 @@
 
 #include <QAbstractButton>
 #include <QColor>
+#include <QEasingCurve>
 #include <QFont>
 #include <QLabel>
 #include <QLinearGradient>
@@ -18,6 +19,7 @@
 #include <QString>
 #include <QStringList>
 #include <QTimer>
+#include <QVariantAnimation>
 #include <QVector>
 #include <QWidget>
 #include <algorithm>
@@ -520,13 +522,36 @@ public:
     explicit DonutChartWidget(QWidget* parent = nullptr) : QWidget(parent) {
         setMinimumSize(156, 156);
         setSizePolicy(QSizePolicy::Fixed, QSizePolicy::Fixed);
+
+        anim_ = new QVariantAnimation(this);
+        anim_->setDuration(420);
+        anim_->setEasingCurve(QEasingCurve::OutCubic);
+        connect(anim_, &QVariantAnimation::valueChanged, this, [this](const QVariant& val) {
+            const double t = val.toDouble();
+            dispApproved_ = startApproved_ + (approved_ - startApproved_) * t;
+            dispReview_   = startReview_   + (review_   - startReview_)   * t;
+            dispBlocked_  = startBlocked_  + (blocked_  - startBlocked_)  * t;
+            update();
+        });
     }
 
     void setCounts(int approved, int review, int blocked) {
-        approved_ = std::max(0, approved);
-        review_   = std::max(0, review);
-        blocked_  = std::max(0, blocked);
-        update();
+        const int nextA = std::max(0, approved);
+        const int nextR = std::max(0, review);
+        const int nextB = std::max(0, blocked);
+        if (nextA == approved_ && nextR == review_ && nextB == blocked_) return;
+
+        startApproved_ = dispApproved_;
+        startReview_   = dispReview_;
+        startBlocked_  = dispBlocked_;
+        approved_ = nextA;
+        review_   = nextR;
+        blocked_  = nextB;
+
+        anim_->stop();
+        anim_->setStartValue(0.0);
+        anim_->setEndValue(1.0);
+        anim_->start();
     }
 
     void setCenterSubLabel(const QString& label) {
@@ -550,20 +575,20 @@ protected:
         p.setPen(QPen(QColor(NeonTheme::BORDER_MUTED), thickness, Qt::SolidLine, Qt::FlatCap));
         p.drawArc(rect, 0, 360 * 16);
 
-        const int total = approved_ + review_ + blocked_;
-        if (total > 0) {
-            struct Seg { int val; QColor color; };
+        const double total = dispApproved_ + dispReview_ + dispBlocked_;
+        if (total > 0.5) {
+            struct Seg { double val; QColor color; };
             const QVector<Seg> segs = {
-                {approved_, QColor(NeonTheme::NEON_EMERALD)},
-                {review_,   QColor(NeonTheme::NEON_AMBER)},
-                {blocked_,  QColor(NeonTheme::NEON_CRIMSON)}
+                {dispApproved_, QColor(NeonTheme::NEON_EMERALD)},
+                {dispReview_,   QColor(NeonTheme::NEON_AMBER)},
+                {dispBlocked_,  QColor(NeonTheme::NEON_CRIMSON)}
             };
 
             double startDeg = 90.0;
             const double gapDeg = 2.5;
             for (const auto& s : segs) {
-                if (s.val <= 0) continue;
-                double sweep = 360.0 * (static_cast<double>(s.val) / total);
+                if (s.val <= 0.05) continue;
+                double sweep = 360.0 * (s.val / total);
                 double drawSweep = std::max(2.0, sweep - gapDeg);
 
                 QColor glow = s.color;
@@ -580,7 +605,8 @@ protected:
 
         p.setPen(QColor(NeonTheme::TEXT_PRIMARY));
         p.setFont(QFont("JetBrains Mono", 15, QFont::Bold));
-        p.drawText(rect.adjusted(0, -10, 0, 0), Qt::AlignCenter, QString::number(total));
+        p.drawText(rect.adjusted(0, -10, 0, 0), Qt::AlignCenter,
+                   QString::number(static_cast<int>(std::round(total))));
 
         p.setPen(QColor(NeonTheme::TEXT_SECONDARY));
         p.setFont(QFont("Segoe UI", 8, QFont::DemiBold));
@@ -588,9 +614,16 @@ protected:
     }
 
 private:
-    int approved_ = 4612;
-    int review_ = 276;
-    int blocked_ = 112;
+    int approved_ = 0;
+    int review_ = 0;
+    int blocked_ = 0;
+    double dispApproved_ = 0.0;
+    double dispReview_ = 0.0;
+    double dispBlocked_ = 0.0;
+    double startApproved_ = 0.0;
+    double startReview_ = 0.0;
+    double startBlocked_ = 0.0;
+    QVariantAnimation* anim_ = nullptr;
     QString centerSubLabel_ = "TOTAL";
 };
 
@@ -638,6 +671,171 @@ protected:
         }
         p.drawEllipse(knob);
     }
+};
+
+// ============================================================================
+// 5. RiskGaugeWidget — Đồng hồ bán nguyệt Neon (0 - 100) cho RiskScore / ML Prob
+// ============================================================================
+class RiskGaugeWidget : public QWidget {
+    Q_OBJECT
+public:
+    explicit RiskGaugeWidget(QWidget* parent = nullptr) : QWidget(parent) {
+        setMinimumSize(180, 118);
+        setSizePolicy(QSizePolicy::Preferred, QSizePolicy::Fixed);
+
+        anim_ = new QVariantAnimation(this);
+        anim_->setDuration(360);
+        anim_->setEasingCurve(QEasingCurve::OutCubic);
+        connect(anim_, &QVariantAnimation::valueChanged, this, [this](const QVariant& val) {
+            displayScore_ = val.toDouble();
+            update();
+        });
+    }
+
+    void setScore(double score, const QString& badgeText = QString()) {
+        const double clamped = std::clamp(score, 0.0, 100.0);
+        if (!badgeText.isEmpty()) {
+            badgeText_ = badgeText;
+        } else if (clamped >= 80.0) {
+            badgeText_ = "BLOCK";
+        } else if (clamped >= 60.0) {
+            badgeText_ = "REVIEW";
+        } else if (clamped >= 40.0) {
+            badgeText_ = "CHALLENGE";
+        } else {
+            badgeText_ = "APPROVE";
+        }
+
+        if (std::abs(clamped - targetScore_) < 0.05) {
+            targetScore_ = clamped;
+            displayScore_ = clamped;
+            update();
+            return;
+        }
+        anim_->stop();
+        anim_->setStartValue(displayScore_);
+        anim_->setEndValue(clamped);
+        targetScore_ = clamped;
+        anim_->start();
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+
+        const double thickness = 12.0;
+        const double availW = width() - 28.0;
+        const double availH = (height() - 28.0) * 2.0;
+        const double d = std::max(60.0, std::min(availW, availH));
+        const QRectF arcRect((width() - d) * 0.5, 10.0, d, d);
+
+        p.setPen(QPen(QColor(NeonTheme::BORDER_MUTED), thickness, Qt::SolidLine, Qt::RoundCap));
+        p.drawArc(arcRect, 180 * 16, -180 * 16);
+
+        QColor activeColor(NeonTheme::NEON_EMERALD);
+        if (displayScore_ >= 80.0) activeColor = QColor(NeonTheme::NEON_CRIMSON);
+        else if (displayScore_ >= 60.0) activeColor = QColor(NeonTheme::NEON_AMBER);
+        else if (displayScore_ >= 40.0) activeColor = QColor(NeonTheme::NEON_CYAN);
+
+        const double spanDeg = 180.0 * (std::clamp(displayScore_, 0.0, 100.0) / 100.0);
+        if (spanDeg > 0.5) {
+            QColor glow = activeColor;
+            glow.setAlpha(48);
+            p.setPen(QPen(glow, thickness + 6.0, Qt::SolidLine, Qt::RoundCap));
+            p.drawArc(arcRect, 180 * 16, static_cast<int>(-spanDeg * 16));
+
+            p.setPen(QPen(activeColor, thickness, Qt::SolidLine, Qt::RoundCap));
+            p.drawArc(arcRect, 180 * 16, static_cast<int>(-spanDeg * 16));
+        }
+
+        const QRectF textRect(arcRect.left(), arcRect.top() + d * 0.16, d, d * 0.34);
+        p.setPen(activeColor);
+        p.setFont(QFont("JetBrains Mono", 16, QFont::Bold));
+        p.drawText(textRect, Qt::AlignCenter, QString::number(displayScore_, 'f', 1));
+
+        p.setPen(QColor(NeonTheme::TEXT_SECONDARY));
+        p.setFont(QFont("Segoe UI", 8, QFont::Bold));
+        p.drawText(QRectF(0, height() - 22, width(), 18), Qt::AlignCenter, badgeText_);
+    }
+
+private:
+    double targetScore_ = 0.0;
+    double displayScore_ = 0.0;
+    QString badgeText_ = "APPROVE";
+    QVariantAnimation* anim_ = nullptr;
+};
+
+// ============================================================================
+// 6. NeonScoreBar — Thanh tiến độ phát sáng cho Rule / ML / Profile Score
+// ============================================================================
+class NeonScoreBar : public QWidget {
+    Q_OBJECT
+public:
+    explicit NeonScoreBar(const QString& title, const QColor& color, QWidget* parent = nullptr)
+        : QWidget(parent), title_(title), color_(color) {
+        setFixedHeight(32);
+        setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Fixed);
+
+        anim_ = new QVariantAnimation(this);
+        anim_->setDuration(320);
+        anim_->setEasingCurve(QEasingCurve::OutCubic);
+        connect(anim_, &QVariantAnimation::valueChanged, this, [this](const QVariant& val) {
+            dispVal_ = val.toDouble();
+            update();
+        });
+    }
+
+    void setTitle(const QString& title) {
+        title_ = title;
+        update();
+    }
+
+    void setValue(double value) {
+        const double clamped = std::clamp(value, 0.0, 100.0);
+        anim_->stop();
+        anim_->setStartValue(dispVal_);
+        anim_->setEndValue(clamped);
+        anim_->start();
+    }
+
+protected:
+    void paintEvent(QPaintEvent*) override {
+        QPainter p(this);
+        p.setRenderHint(QPainter::Antialiasing, true);
+
+        p.setFont(QFont("Segoe UI", 8, QFont::DemiBold));
+        p.setPen(QColor(NeonTheme::TEXT_SECONDARY));
+        p.drawText(QRectF(0, 0, width() - 56, 16), Qt::AlignLeft | Qt::AlignVCenter, title_);
+
+        p.setFont(QFont("JetBrains Mono", 8, QFont::Bold));
+        p.setPen(color_);
+        p.drawText(QRectF(width() - 56, 0, 56, 16), Qt::AlignRight | Qt::AlignVCenter,
+                   QString("%1 / 100").arg(dispVal_, 0, 'f', 1));
+
+        const QRectF track(0, 20, width(), 8);
+        p.setBrush(QColor(NeonTheme::BG_INPUT));
+        p.setPen(QPen(QColor(NeonTheme::BORDER_MUTED), 1.0));
+        p.drawRoundedRect(track, 4, 4);
+
+        const double fillW = std::max(0.0, track.width() * (dispVal_ / 100.0));
+        if (fillW > 2.0) {
+            QLinearGradient grad(0, 0, fillW, 0);
+            QColor cStart = color_;
+            cStart.setAlpha(180);
+            grad.setColorAt(0.0, cStart);
+            grad.setColorAt(1.0, color_);
+            p.setBrush(grad);
+            p.setPen(Qt::NoPen);
+            p.drawRoundedRect(QRectF(0, 20, fillW, 8), 4, 4);
+        }
+    }
+
+private:
+    QString title_;
+    QColor color_;
+    double dispVal_ = 0.0;
+    QVariantAnimation* anim_ = nullptr;
 };
 
 #endif // EPFD_UI_CUSTOMWIDGETS_H

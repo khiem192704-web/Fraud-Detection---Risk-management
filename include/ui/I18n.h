@@ -135,6 +135,10 @@ private:
         en_["pulse_on"]           = "● Live Pulse: ON";
         vi_["pulse_off"]          = "○ Sóng động: TẮT";
         en_["pulse_off"]          = "○ Live Pulse: OFF";
+        vi_["stream_on"]          = "● Live Stream: BẬT";
+        en_["stream_on"]          = "● Live Stream: ON";
+        vi_["stream_off"]         = "○ Live Stream: TẮT";
+        en_["stream_off"]         = "○ Live Stream: OFF";
         vi_["empty_recent"]       = "Không tìm thấy giao dịch nào khớp với bộ lọc hiện tại.";
         en_["empty_recent"]       = "No transactions match the current filter.";
         vi_["btn_clear_filter"]   = "Xóa bộ lọc";

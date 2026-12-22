@@ -17,10 +17,12 @@
 #include <QMainWindow>
 #include <QProcess>
 #include <QPushButton>
+#include <QSlider>
 #include <QSpinBox>
 #include <QStackedWidget>
 #include <QTableWidget>
 #include <QTextEdit>
+#include <QTimer>
 #include <QToolButton>
 #include <QVBoxLayout>
 #include <QVector>
@@ -153,6 +155,8 @@ private:
 
     QLabel* lblRecentTitle_      = nullptr;
     QLabel* lblRecentHint_       = nullptr;
+    QPushButton* btnLiveStream_  = nullptr;
+    QTimer* liveStreamTimer_     = nullptr;
     QTableWidget* tableRecent_   = nullptr;
     QFrame* recentEmptyBox_      = nullptr;
     QLabel* lblRecentEmpty_      = nullptr;
@@ -198,6 +202,10 @@ private:
     QPushButton* btnRefreshQueue_= nullptr;
     QTableWidget* tableReviewQueue_ = nullptr;
     QTextEdit* txtReviewDetail_     = nullptr;
+    RiskGaugeWidget* reviewGauge_   = nullptr;
+    NeonScoreBar* barRuleScore_     = nullptr;
+    NeonScoreBar* barMlScore_       = nullptr;
+    NeonScoreBar* barProfileScore_  = nullptr;
 
     // Page 3 — Blacklist & Rule Policy
     QLabel* lblP3Title_          = nullptr;
@@ -251,6 +259,18 @@ private:
     bool mlSilentTrain_          = false;
     QFileSystemWatcher* csvWatcher_ = nullptr;
     QVector<QLabel*> mlFeatWeightLabels_;
+
+    // Page 4 — Interactive ML Simulator
+    QSlider* sldSimAmount_          = nullptr;
+    QSlider* sldSimVelocity_        = nullptr;
+    QSlider* sldSimDistance_        = nullptr;
+    NeonToggleSwitch* swSimDevice_  = nullptr;
+    QLabel* lblSimAmountVal_        = nullptr;
+    QLabel* lblSimVelocityVal_      = nullptr;
+    QLabel* lblSimDistanceVal_      = nullptr;
+    QLabel* lblSimFormulaVal_       = nullptr;
+    RiskGaugeWidget* mlSimGauge_    = nullptr;
+    void updateMlSimulator();
 };
 
 #endif // EPFD_UI_MAINWINDOW_H

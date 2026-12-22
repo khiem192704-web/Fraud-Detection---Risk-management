@@ -93,8 +93,8 @@ MainWindow::MainWindow(GuiAuthAdapter* authService, QWidget* parent)
                 lblMlTrainStatus_->setText(
                     QString("Đã huấn luyện lại (%1) — bias=%2, thr=%3")
                         .arg(QDateTime::currentDateTime().toString("HH:mm:ss"))
-                        .arg(state_.mlWeights.bias, 0, 'f', 4)
-                        .arg(state_.mlWeights.optimalThreshold, 0, 'f', 4));
+                        .arg(state_.mlBias(), 0, 'f', 4)
+                        .arg(state_.mlOptimalThreshold(), 0, 'f', 4));
                 lblMlTrainStatus_->setStyleSheet("color: #00FF9D; font-size: 11px;");
             }
             if (!mlSilentTrain_) {
@@ -106,12 +106,12 @@ MainWindow::MainWindow(GuiAuthAdapter* authService, QWidget* parent)
                             "w_amount = %2, w_velocity = %3\n"
                             "w_distance = %4, w_device_risk = %5\n"
                             "optimal_threshold = %6")
-                        .arg(state_.mlWeights.bias, 0, 'f', 4)
-                        .arg(state_.mlWeights.wAmount, 0, 'f', 4)
-                        .arg(state_.mlWeights.wVelocity, 0, 'f', 4)
-                        .arg(state_.mlWeights.wDistance, 0, 'f', 4)
-                        .arg(state_.mlWeights.wDeviceRisk, 0, 'f', 4)
-                        .arg(state_.mlWeights.optimalThreshold, 0, 'f', 4));
+                        .arg(state_.mlBias(), 0, 'f', 4)
+                        .arg(state_.mlWeightAt(0), 0, 'f', 4)
+                        .arg(state_.mlWeightAt(1), 0, 'f', 4)
+                        .arg(state_.mlWeightAt(2), 0, 'f', 4)
+                        .arg(state_.mlWeightAt(3), 0, 'f', 4)
+                        .arg(state_.mlOptimalThreshold(), 0, 'f', 4));
             }
         } else {
             const QString errText = QString::fromUtf8(mlTrainProcess_->readAllStandardError()).trimmed();
@@ -577,9 +577,43 @@ QWidget* MainWindow::createDashboardPage() {
     lblRecentTitle_->setProperty("role", "sectionTitle");
     lblRecentHint_ = new QLabel(recentCard);
     lblRecentHint_->setProperty("role", "muted");
+    btnLiveStream_ = new QPushButton(recentCard);
+    btnLiveStream_->setCheckable(true);
+    btnLiveStream_->setChecked(false);
+    btnLiveStream_->setProperty("variant", "ghost");
+    btnLiveStream_->setCursor(Qt::PointingHandCursor);
+
+    liveStreamTimer_ = new QTimer(this);
+    liveStreamTimer_->setInterval(2600);
+    connect(liveStreamTimer_, &QTimer::timeout, this, [this]() {
+        static int step = 0;
+        const int scenIds[] = {1, 1, 2, 1, 3, 1, 2};
+        const int id = scenIds[step % 7];
+        step++;
+        state_.runDemoScenario(id);
+        sparkTotal_->appendValue(state_.countTotalSample);
+        sparkApprove_->appendValue(state_.countApproved);
+        sparkReview_->appendValue(state_.countReview);
+        sparkBlock_->appendValue(state_.countBlocked);
+        refreshDashboardWidgets();
+        refreshRecentTable();
+        refreshPriorityAlerts();
+        refreshReviewQueueTable();
+    });
+    connect(btnLiveStream_, &QPushButton::toggled, this, [this](bool on) {
+        if (on) liveStreamTimer_->start();
+        else liveStreamTimer_->stop();
+        btnLiveStream_->setText(on ? TR("stream_on") : TR("stream_off"));
+        btnLiveStream_->setProperty("variant", on ? "success" : "ghost");
+        btnLiveStream_->style()->unpolish(btnLiveStream_);
+        btnLiveStream_->style()->polish(btnLiveStream_);
+    });
+
     recHead->addWidget(lblRecentTitle_);
-    recHead->addStretch();
+    recHead->addSpacing(10);
     recHead->addWidget(lblRecentHint_);
+    recHead->addStretch();
+    recHead->addWidget(btnLiveStream_);
     recLayout->addLayout(recHead);
 
     tableRecent_ = new QTableWidget(recentCard);
@@ -961,14 +995,36 @@ QWidget* MainWindow::createRiskEnginePage() {
     detailCard->setProperty("card", true);
     auto* dl = new QVBoxLayout(detailCard);
     dl->setContentsMargins(14, 12, 14, 12);
-    dl->setSpacing(6);
+    dl->setSpacing(8);
     lblP2DetailTitle_ = new QLabel(detailCard);
     lblP2DetailTitle_->setProperty("role", "sectionTitle");
+    dl->addWidget(lblP2DetailTitle_);
+
+    auto* detailBody = new QHBoxLayout();
+    detailBody->setSpacing(14);
+
+    auto* visualBox = new QFrame(detailCard);
+    visualBox->setProperty("subcard", true);
+    visualBox->setFixedWidth(280);
+    auto* vbl = new QVBoxLayout(visualBox);
+    vbl->setContentsMargins(12, 10, 12, 10);
+    vbl->setSpacing(8);
+
+    reviewGauge_ = new RiskGaugeWidget(visualBox);
+    barRuleScore_ = new NeonScoreBar("Rule Score (50%)", QColor(NeonTheme::NEON_CYAN), visualBox);
+    barMlScore_ = new NeonScoreBar("ML Score (40%)", QColor(NeonTheme::NEON_AMBER), visualBox);
+    barProfileScore_ = new NeonScoreBar("Profile Score (10%)", QColor(NeonTheme::NEON_EMERALD), visualBox);
+    vbl->addWidget(reviewGauge_, 0, Qt::AlignHCenter);
+    vbl->addWidget(barRuleScore_);
+    vbl->addWidget(barMlScore_);
+    vbl->addWidget(barProfileScore_);
+
     txtReviewDetail_ = new QTextEdit(detailCard);
     txtReviewDetail_->setObjectName("txtReviewDetail_");
     txtReviewDetail_->setReadOnly(true);
-    dl->addWidget(lblP2DetailTitle_);
-    dl->addWidget(txtReviewDetail_);
+    detailBody->addWidget(visualBox);
+    detailBody->addWidget(txtReviewDetail_, 1);
+    dl->addLayout(detailBody, 1);
 
     splitter->addWidget(tableCard);
     splitter->addWidget(detailCard);
@@ -1158,7 +1214,16 @@ QWidget* MainWindow::createBlacklistPage() {
 // PAGE 4: MÔ HÌNH HỌC MÁY & DỮ LIỆU (NativeMLPredictor)
 // ============================================================================
 QWidget* MainWindow::createMlDatasetPage() {
-    auto* page = new QWidget(this);
+    auto* outer = new QWidget(this);
+    auto* outerLayout = new QVBoxLayout(outer);
+    outerLayout->setContentsMargins(0, 0, 0, 0);
+
+    auto* scrollArea = new QScrollArea(outer);
+    scrollArea->setWidgetResizable(true);
+    scrollArea->setFrameShape(QFrame::NoFrame);
+    outerLayout->addWidget(scrollArea);
+
+    auto* page = new QWidget();
     auto* vl = new QVBoxLayout(page);
     vl->setContentsMargins(18, 16, 18, 16);
     vl->setSpacing(14);
@@ -1192,8 +1257,8 @@ QWidget* MainWindow::createMlDatasetPage() {
     };
 
     statsRow->addWidget(makeMetric("Algorithm", "Logistic Regression (C++17)", NeonTheme::NEON_CYAN), 1);
-    statsRow->addWidget(makeMetric("Weights Source", state_.mlWeights.modelPath, NeonTheme::NEON_EMERALD), 2);
-    statsRow->addWidget(makeMetric("Optimal Threshold (JSON)", QString::number(state_.mlWeights.optimalThreshold, 'f', 4), NeonTheme::NEON_AMBER, &lblMlThreshold_), 1);
+    statsRow->addWidget(makeMetric("Weights Source", state_.mlModelPath(), NeonTheme::NEON_EMERALD), 2);
+    statsRow->addWidget(makeMetric("Optimal Threshold (JSON)", QString::number(state_.mlOptimalThreshold(), 'f', 4), NeonTheme::NEON_AMBER, &lblMlThreshold_), 1);
     vl->addLayout(statsRow);
 
     // Hàng thống kê Dataset CSV + Nút Train & Reload
@@ -1312,9 +1377,81 @@ QWidget* MainWindow::createMlDatasetPage() {
     }
     fcl->addLayout(grid);
     vl->addWidget(featCard);
+
+    // Interactive ML Risk Simulator (What-If Sandbox)
+    auto* simCard = new QFrame(page);
+    simCard->setProperty("card", true);
+    auto* scl = new QVBoxLayout(simCard);
+    scl->setContentsMargins(16, 14, 16, 14);
+    scl->setSpacing(10);
+
+    auto* lblSimTitle = new QLabel("ML Risk Simulator (What-If Sandbox)", simCard);
+    lblSimTitle->setProperty("role", "sectionTitle");
+    auto* lblSimSub = new QLabel("Kéo thanh trượt để mô phỏng giao dịch theo trọng số thực tế trong data/model_weights.json", simCard);
+    lblSimSub->setProperty("role", "subtitle");
+    scl->addWidget(lblSimTitle);
+    scl->addWidget(lblSimSub);
+
+    auto* simBody = new QHBoxLayout();
+    simBody->setSpacing(18);
+
+    auto* slidersCol = new QVBoxLayout();
+    slidersCol->setSpacing(8);
+
+    auto addSliderRow = [&](const QString& label, int minV, int maxV, int initV, QSlider*& sldOut, QLabel*& valOut) {
+        auto* row = new QHBoxLayout();
+        row->setSpacing(10);
+        auto* lbl = new QLabel(label, simCard);
+        lbl->setFixedWidth(140);
+        lbl->setProperty("role", "mono");
+        sldOut = new QSlider(Qt::Horizontal, simCard);
+        sldOut->setRange(minV, maxV);
+        sldOut->setValue(initV);
+        valOut = new QLabel(QString::number(initV), simCard);
+        valOut->setFixedWidth(74);
+        valOut->setAlignment(Qt::AlignRight | Qt::AlignVCenter);
+        valOut->setProperty("role", "monoValue");
+        row->addWidget(lbl);
+        row->addWidget(sldOut, 1);
+        row->addWidget(valOut);
+        slidersCol->addLayout(row);
+    };
+
+    addSliderRow("amount ($)", 10, 15000, 1200, sldSimAmount_, lblSimAmountVal_);
+    addSliderRow("velocity_count", 1, 15, 2, sldSimVelocity_, lblSimVelocityVal_);
+    addSliderRow("geo_distance_km", 0, 5000, 25, sldSimDistance_, lblSimDistanceVal_);
+
+    auto* devRow = new QHBoxLayout();
+    auto* lblDev = new QLabel("is_device_risk (0/1)", simCard);
+    lblDev->setFixedWidth(140);
+    lblDev->setProperty("role", "mono");
+    swSimDevice_ = new NeonToggleSwitch(false, simCard);
+    lblSimFormulaVal_ = new QLabel(simCard);
+    lblSimFormulaVal_->setProperty("role", "mono");
+    devRow->addWidget(lblDev);
+    devRow->addWidget(swSimDevice_);
+    devRow->addSpacing(12);
+    devRow->addWidget(lblSimFormulaVal_, 1);
+    slidersCol->addLayout(devRow);
+
+    mlSimGauge_ = new RiskGaugeWidget(simCard);
+    mlSimGauge_->setFixedSize(200, 128);
+
+    simBody->addLayout(slidersCol, 1);
+    simBody->addWidget(mlSimGauge_, 0, Qt::AlignVCenter);
+    scl->addLayout(simBody);
+    vl->addWidget(simCard);
+
+    connect(sldSimAmount_,   &QSlider::valueChanged, this, [this](int) { updateMlSimulator(); });
+    connect(sldSimVelocity_, &QSlider::valueChanged, this, [this](int) { updateMlSimulator(); });
+    connect(sldSimDistance_, &QSlider::valueChanged, this, [this](int) { updateMlSimulator(); });
+    connect(swSimDevice_,    &QAbstractButton::toggled, this, [this](bool) { updateMlSimulator(); });
+    updateMlSimulator();
+
     vl->addStretch();
 
-    return page;
+    scrollArea->setWidget(page);
+    return outer;
 }
 
 // ============================================================================
@@ -2097,13 +2234,22 @@ void MainWindow::refreshReviewQueueTable() {
         handleReviewRowSelected();
     } else {
         txtReviewDetail_->setPlainText("PriorityQueue<RiskAssessment> is currently empty.");
+        if (reviewGauge_) reviewGauge_->setScore(0.0, "EMPTY");
+        if (barRuleScore_) barRuleScore_->setValue(0.0);
+        if (barMlScore_) barMlScore_->setValue(0.0);
+        if (barProfileScore_) barProfileScore_->setValue(0.0);
     }
 }
 
 void MainWindow::handleReviewRowSelected() {
     const int r = tableReviewQueue_->currentRow();
     if (r < 0 || r >= state_.reviewQueue.size()) return;
-    txtReviewDetail_->setPlainText(state_.reviewQueue[r].detailLog);
+    const auto& item = state_.reviewQueue[r];
+    txtReviewDetail_->setPlainText(item.detailLog);
+    if (reviewGauge_) reviewGauge_->setScore(item.riskScore, item.recommendedAction);
+    if (barRuleScore_) barRuleScore_->setValue(item.ruleScore);
+    if (barMlScore_) barMlScore_->setValue(item.mlScore);
+    if (barProfileScore_) barProfileScore_->setValue(item.profileScore);
 }
 
 void MainWindow::handleReviewQueueApprove() {
@@ -2344,6 +2490,9 @@ void MainWindow::retranslateUi() {
 
     lblRecentTitle_->setText(TR("recent_title"));
     lblRecentHint_->setText(TR("recent_hint"));
+    if (btnLiveStream_) {
+        btnLiveStream_->setText(btnLiveStream_->isChecked() ? TR("stream_on") : TR("stream_off"));
+    }
     tableRecent_->setHorizontalHeaderLabels({
         TR("col_idx"), TR("col_tx_id"), TR("col_time"), TR("col_amount"),
         TR("col_velocity"), TR("col_device"), TR("col_ml_prob"),
@@ -2422,7 +2571,7 @@ void MainWindow::retranslateUi() {
 
 void MainWindow::refreshMlPage() {
     if (lblMlThreshold_) {
-        lblMlThreshold_->setText(QString::number(state_.mlWeights.optimalThreshold, 'f', 4));
+        lblMlThreshold_->setText(QString::number(state_.mlOptimalThreshold(), 'f', 4));
     }
     const int totalRows = state_.csvTotalRows;
     const int fraudRows = state_.csvFraudRows;
@@ -2437,16 +2586,46 @@ void MainWindow::refreshMlPage() {
     if (lblMlEq1_) {
         lblMlEq1_->setText(
             QString("z = %1 + (%2 · amount) + (%3 · velocity_count) + (%4 · geo_distance_km) + (%5 · is_device_risk)")
-                .arg(state_.mlWeights.bias, 0, 'f', 4)
-                .arg(state_.mlWeights.wAmount, 0, 'f', 4)
-                .arg(state_.mlWeights.wVelocity, 0, 'f', 4)
-                .arg(state_.mlWeights.wDistance, 0, 'f', 4)
-                .arg(state_.mlWeights.wDeviceRisk, 0, 'f', 4));
+                .arg(state_.mlBias(), 0, 'f', 4)
+                .arg(state_.mlWeightAt(0), 0, 'f', 4)
+                .arg(state_.mlWeightAt(1), 0, 'f', 4)
+                .arg(state_.mlWeightAt(2), 0, 'f', 4)
+                .arg(state_.mlWeightAt(3), 0, 'f', 4));
     }
-    if (lblMlWAmount_)     lblMlWAmount_->setText(QString("w = %1").arg(state_.mlWeights.wAmount, 0, 'f', 4));
-    if (lblMlWVelocity_)   lblMlWVelocity_->setText(QString("w = %1").arg(state_.mlWeights.wVelocity, 0, 'f', 4));
-    if (lblMlWDistance_)   lblMlWDistance_->setText(QString("w = %1").arg(state_.mlWeights.wDistance, 0, 'f', 4));
-    if (lblMlWDeviceRisk_) lblMlWDeviceRisk_->setText(QString("w = %1").arg(state_.mlWeights.wDeviceRisk, 0, 'f', 4));
+    if (lblMlWAmount_)     lblMlWAmount_->setText(QString("w = %1").arg(state_.mlWeightAt(0), 0, 'f', 4));
+    if (lblMlWVelocity_)   lblMlWVelocity_->setText(QString("w = %1").arg(state_.mlWeightAt(1), 0, 'f', 4));
+    if (lblMlWDistance_)   lblMlWDistance_->setText(QString("w = %1").arg(state_.mlWeightAt(2), 0, 'f', 4));
+    if (lblMlWDeviceRisk_) lblMlWDeviceRisk_->setText(QString("w = %1").arg(state_.mlWeightAt(3), 0, 'f', 4));
+    updateMlSimulator();
+}
+
+void MainWindow::updateMlSimulator() {
+    if (!sldSimAmount_ || !sldSimVelocity_ || !sldSimDistance_ || !swSimDevice_ || !mlSimGauge_) return;
+    const double amt = static_cast<double>(sldSimAmount_->value());
+    const int vel = sldSimVelocity_->value();
+    const double dist = static_cast<double>(sldSimDistance_->value());
+    const bool dev = swSimDevice_->isChecked();
+
+    if (lblSimAmountVal_)   lblSimAmountVal_->setText(QString("$%1").arg(amt, 0, 'f', 0));
+    if (lblSimVelocityVal_) lblSimVelocityVal_->setText(QString("%1 tx").arg(vel));
+    if (lblSimDistanceVal_) lblSimDistanceVal_->setText(QString("%1 km").arg(dist, 0, 'f', 0));
+
+    const double z = state_.mlBias()
+        + state_.mlWeightAt(0) * amt
+        + state_.mlWeightAt(1) * static_cast<double>(vel)
+        + state_.mlWeightAt(2) * dist
+        + state_.mlWeightAt(3) * (dev ? 1.0 : 0.0);
+    const double prob = 1.0 / (1.0 + std::exp(-z));
+    const double mlScore = prob * 100.0;
+
+    if (lblSimFormulaVal_) {
+        lblSimFormulaVal_->setText(QString("z = %1   |   P(fraud) = %2%")
+                                       .arg(z, 0, 'f', 3)
+                                       .arg(mlScore, 0, 'f', 2));
+    }
+    const QString tag = (prob >= state_.mlOptimalThreshold()) ? "HIGH ML RISK"
+                      : (mlScore >= 50.0 ? "ELEVATED" : "LOW ML RISK");
+    mlSimGauge_->setScore(mlScore, tag);
 }
 
 void MainWindow::triggerTrainModel(bool silent) {
