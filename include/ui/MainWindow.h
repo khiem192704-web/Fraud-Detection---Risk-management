@@ -145,6 +145,7 @@ private:
 
     QLabel* lblTrendTitle_       = nullptr;
     QLabel* lblDonutTitle_       = nullptr;
+    QPushButton* btnLivePulse_   = nullptr;
     QComboBox* cmbDays_          = nullptr;
     QPushButton* btnLivePulse_   = nullptr;
     TrendChartWidget* trendChart_= nullptr;

@@ -13,6 +13,7 @@
 #include <QPainter>
 #include <QPainterPath>
 #include <QPen>
+#include <QPoint>
 #include <QPointF>
 #include <QRadialGradient>
 #include <QRectF>
@@ -271,7 +272,6 @@ protected:
         p.drawEllipse(QPointF(area.right() - 102, legY - 3), 4, 4);
         p.setPen(QColor(NeonTheme::TEXT_SECONDARY));
         p.drawText(QRectF(area.right() - 93, 2, 95, 18), Qt::AlignVCenter | Qt::AlignLeft, suspiciousLabel_);
-
         // Chú thích Live Pulse góc trên trái
         if (livePulseEnabled_) {
             const int pulseAlpha = 140 + static_cast<int>(100 * std::sin(wavePhase_ * 2.0));
@@ -372,6 +372,7 @@ protected:
             grad.setColorAt(1.0, cBot);
             p.fillPath(fillPath, grad);
 
+            p.setBrush(Qt::NoBrush);
             QColor glow = color;
             glow.setAlpha(55);
             p.setPen(QPen(glow, 6.5, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));

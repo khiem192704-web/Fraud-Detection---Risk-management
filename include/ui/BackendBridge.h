@@ -1,10 +1,11 @@
-#ifndef EPFD_UI_BACKENDBRIDGE_H
+    #ifndef EPFD_UI_BACKENDBRIDGE_H
 #define EPFD_UI_BACKENDBRIDGE_H
 
 #include <QCoreApplication>
 #include <QDate>
 #include <QDateTime>
 #include <QDir>
+#include <QDate>
 #include <QFile>
 #include <QFileInfo>
 #include <QHash>
@@ -13,6 +14,8 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QMap>
+#include <QPair>
 #include <QString>
 #include <QStringList>
 #include <QTextStream>
@@ -179,6 +182,12 @@ struct CustomTxInput {
     bool isVirtual = false;
     bool isHacker = false;
     bool bypassDalCheck = false;
+};
+
+struct WaveBucket {
+    QString label;
+    int validCount = 0;
+    int suspiciousCount = 0;
 };
 
 class GuiAuthAdapter {
@@ -1051,6 +1060,23 @@ private:
         }
     }
 
+    void recordTrendPoint(const QDateTime& dt, bool isValid) {
+        auto& dayPair = dailyCounts[dt.date()];
+        if (isValid) dayPair.first += 1;
+        else dayPair.second += 1;
+
+        if (waveBuckets.isEmpty()) {
+            waveBuckets.push_back({dt.toString("HH:mm"), 0, 0});
+        }
+        auto& lastBucket = waveBuckets.last();
+        if (lastBucket.validCount + lastBucket.suspiciousCount >= 220) {
+            waveBuckets.push_back({dt.toString("HH:mm:ss"), 0, 0});
+            if (waveBuckets.size() > 24) waveBuckets.pop_front();
+        }
+        if (isValid) waveBuckets.last().validCount += 1;
+        else waveBuckets.last().suspiciousCount += 1;
+    }
+
     void loadTransactionsFromFile() {
         recentTransactions.clear();
         priorityAlerts.clear();
@@ -1078,6 +1104,8 @@ private:
 
         QVector<TransactionRowRecord> tailRecent;
         QVector<FraudAlertRecord> tailAlerts;
+        struct CsvRowMini { QString label; bool isValid; };
+        QVector<CsvRowMini> allWaveRows;
 
         const auto& ml = txService_.getRiskEngine().getMLPredictor();
         const auto& policy = txService_.getRiskEngine().getPolicy();
