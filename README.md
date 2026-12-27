@@ -195,37 +195,117 @@ flowchart LR
 
 ---
 
-## 🖼️ Giao Diện Ứng Dụng Desktop (`epfd_gui.exe`)
+## 🖼️ Giao Diện Ứng Dụng Desktop (`epfd_gui.exe` — 18 Màn Hình Chức Năng)
 
-### 1. Cổng Xác Thực Bảo Mật (`LoginDialog`)
-Xác thực tài khoản quản trị viên SOC qua `AuthService` (`data/admin.txt`, tài khoản mặc định: `admin` / `admin123`), hỗ trợ chuyển đổi ngôn ngữ `VI / EN` ngay tại màn hình đăng nhập.
+Ứng dụng Desktop được xây dựng bằng **Qt6 Widgets** theo phong cách **Neon Cyber-Fintech SOC**, kết nối trực tiếp với lõi `epfd_core` qua `BackendBridge.h`. Dưới đây là bộ **18 ảnh chụp thực tế** bao quát toàn bộ luồng nghiệp vụ:
 
-![Cổng xác thực LoginDialog](docs/images/01_login.png)
+### A. Cổng Xác Thực & Đa Ngôn Ngữ (`LoginDialog`)
 
-### 2. Tổng Quan Hệ Thống (Dashboard)
-Hiển thị luồng xử lý 3 bước, các thẻ KPI kèm Sparkline, biểu đồ xu hướng giao dịch thời gian thực (*Live Oscillation*), phân bố quyết định, cảnh báo ưu tiên, trạng thái 4 luật gian lận và `NativeMLPredictor`.
+#### 1. Cổng Xác Thực Quản Trị Viên SOC (Tiếng Việt)
+Xác thực tài khoản quản trị viên qua `AuthService` (`data/admin.txt`, mặc định `admin` / `admin123`), hiển thị thông tin vai trò SOC và cảnh báo lỗi khi sai thông tin đăng nhập.
 
-![Màn hình Tổng quan Dashboard](docs/images/02_dashboard.png)
+![Cổng xác thực LoginDialog Tiếng Việt](docs/images/01_login_vi.png)
 
-### 3. Quản Lý Giao Dịch, Khách Hàng & Tài Khoản
-Quản lý danh sách khách hàng (`CustomerDAL` — `data/customers.txt`) và tài khoản liên kết (`AccountDAL` — `data/accounts.txt`): thêm khách hàng, mở tài khoản, xác thực KYC, đổi hạng rủi ro, nạp/rút tiền và đóng băng/mở băng tài khoản.
+#### 2. Chuyển Đổi Ngôn Ngữ Tức Thời Ngay Tại Màn Hình Đăng Nhập (`VI / EN`)
+Hỗ trợ chuyển đổi toàn bộ nhãn, tiêu đề và thông báo sang tiếng Anh qua `I18n` mà không cần khởi động lại ứng dụng.
 
-![Quản lý Khách hàng và Tài khoản](docs/images/03_customers.png)
+![Cổng xác thực LoginDialog Tiếng Anh](docs/images/02_login_en.png)
 
-### 4. Động Cơ Rủi Ro & Hàng Đợi Ưu Tiên (Review Queue)
-Hiển thị các giao dịch cần rà soát theo thứ tự điểm rủi ro giảm dần (`PriorityQueue<RiskAssessment>`), xem chi tiết phân rã điểm Rule / ML / Profile, ghi đè phê duyệt hoặc xác nhận gian lận để đóng băng tài khoản.
+---
 
-![Động cơ rủi ro và Hàng đợi ưu tiên](docs/images/04_risk_engine.png)
+### B. Bảng Điều Khiển Giám Sát Thời Gian Thực (`Dashboard`)
 
-### 5. Quản Lý Danh Sách Đen & Tham Số Luật
-Thêm/xóa IP độc hại, số thẻ, Account ID đồng bộ trực tiếp với `BlacklistRule` & `data/blacklist.txt`, đồng thời cho phép tinh chỉnh tham số của `VelocityRule`, `HighAmountRule` và trọng số `RiskPolicy`.
+#### 3. Tổng Quan Hệ Thống SOC (SOC Overview)
+Hiển thị quy trình xử lý 3 bước (*Tiếp nhận -> Thẩm định đa tầng -> Ra quyết định*), 4 thẻ KPI kèm biểu đồ Sparkline, biểu đồ xu hướng *Live Oscillation*, Donut chart phân bố quyết định, bảng *Cảnh báo ưu tiên*, công tắc bật/tắt 4 luật và trạng thái `NativeMLPredictor`.
 
-![Quản lý Danh sách đen và Luật gian lận](docs/images/05_blacklist.png)
+![Màn hình Tổng quan Dashboard](docs/images/03_dashboard_overview.png)
 
-### 6. Mô Hình Học Máy & Dữ Liệu (`NativeMLPredictor`)
-Theo dõi thống kê tập dữ liệu `data/transactions.csv`, công thức Sigmoid & Risk Fusion, trọng số 4 đặc trưng đang hoạt động, công cụ mô phỏng rủi ro **What-If Sandbox**, và nút tái huấn luyện `train_model.py`.
+#### 4. Biểu Đồ Xu Hướng Tương Tác, Bảng Giao Dịch Gần Đây & Thanh Demo Nhanh
+Hỗ trợ rê chuột xem chi tiết từng cửa sổ thời gian trên biểu đồ (*Window #20*), theo dõi các giao dịch mới nhất và kích hoạt nhanh 3 kịch bản kiểm thử ở thanh dưới cùng.
 
-![Mô hình Học máy và Dữ liệu](docs/images/06_ml_data.png)
+![Biểu đồ tương tác và bảng giao dịch gần đây](docs/images/04_dashboard_scenarios_tx.png)
+
+#### 5. Tìm Kiếm & Lọc Giao Dịch Nhanh (`Ctrl + K`)
+Cho phép điều phối viên nhấn phím tắt `Ctrl + K` để nhảy nhanh vào ô tìm kiếm và lọc tức thời bảng giao dịch theo mã giao dịch, khách hàng hoặc quyết định (ví dụ lọc `BLOCK`).
+
+![Tìm kiếm nhanh giao dịch theo từ khóa BLOCK](docs/images/05_dashboard_search_filter.png)
+
+#### 6. Chi Tiết Thẩm Định Giao Dịch (`Transaction Inspection`)
+Khi click vào bất kỳ dòng nào trong bảng *Giao dịch gần đây*, hệ thống mở hộp thoại phân tích đầy đủ: vị trí địa lý, số tiền, tần suất 60s, rủi ro thiết bị, xác suất ML và thanh phân rã `Rule Score (50%)`, `ML Score (40%)`, `Profile (10%)`.
+
+![Chi tiết thẩm định một giao dịch](docs/images/06_transaction_inspection.png)
+
+#### 7. Hộp Thoại Kịch Bản Demo Tấn Công & Giao Dịch Hợp Lệ
+Nút `▶ Demo kịch bản` trên thanh điều hướng mở hộp thoại chạy nhanh 3 kịch bản mẫu: giao dịch hợp lệ (`APPROVE`), quét thẻ liên tục 60s (`VelocityRule -> BLOCK`), và giao dịch số tiền lớn từ vị trí lạ (`REVIEW`).
+
+![Hộp thoại chạy kịch bản Demo nhanh](docs/images/07_demo_scenarios_dialog.png)
+
+---
+
+### C. Quản Lý Khách Hàng, Tài Khoản & Giao Dịch (`CustomerDAL` / `AccountDAL`)
+
+#### 8. Danh Sách Khách Hàng & Tài Khoản Liên Kết
+Quản lý toàn bộ hồ sơ khách hàng (`data/customers.txt`) kèm hạng rủi ro (`NEW`, `ESTABLISHED`, `TRUSTED`, `SUSPICIOUS`, `BANNED`), trạng thái xác thực KYC và bảng tài khoản liên kết (`data/accounts.txt`) với các thao tác Nạp/Rút/Đóng băng/Mở băng.
+
+![Quản lý Khách hàng và Tài khoản liên kết](docs/images/08_customers_accounts.png)
+
+#### 9. Thêm Khách Hàng Mới (Customer Onboarding)
+Form nhập liệu tạo hồ sơ khách hàng mới (`Full Name`, `Email`, `Phone`, `City`) và đồng bộ trực tiếp xuống `data/customers.txt`.
+
+![Hộp thoại Thêm Khách Hàng Mới](docs/images/09_add_customer_dialog.png)
+
+#### 10. Mở Tài Khoản Mới Cho Khách Hàng
+Cho phép mở thêm tài khoản thanh toán gắn với khách hàng đang chọn cùng số dư khởi tạo ban đầu (`Initial Balance USD`).
+
+![Hộp thoại Mở Tài Khoản Mới](docs/images/10_open_account_dialog.png)
+
+#### 11. Phân Hạng Rủi Ro Khách Hàng (`CustomerRiskTier`)
+Điều chỉnh thủ công hạng rủi ro khách hàng (`NEW`, `ESTABLISHED`, `TRUSTED`, `SUSPICIOUS`, `BANNED`) — hạng `BANNED` sẽ kích hoạt cơ chế Phủ quyết khẩn cấp (`Emergency Block`) trên `DecisionEngine`.
+
+![Hộp thoại Đổi Hạng Rủi Ro](docs/images/11_change_risk_tier_dialog.png)
+
+#### 12. Nạp Tiền Tài Khoản & Tự Động Ghi Nhận Giao Dịch (`Deposit`)
+Thực hiện giao dịch nạp tiền trực tiếp vào tài khoản đang chọn, cập nhật số dư trong `accounts.txt`, lưu vào `transactions.csv` và kích hoạt tự động tái huấn luyện mô hình ML.
+
+![Hộp thoại Nạp Tiền tài khoản](docs/images/12_account_deposit_dialog.png)
+
+---
+
+### D. Động Cơ Rủi Ro, Hàng Đợi Ưu Tiên & Danh Sách Đen
+
+#### 13. Động Cơ Rủi Ro & Hàng Đợi Ưu Tiên (`PriorityQueue<RiskAssessment>`)
+Hiển thị danh sách các giao dịch có rủi ro cao được sắp xếp tự động bằng **Max-Heap** theo điểm giảm dần. Bên dưới là đồng hồ đo rủi ro (*Risk Gauge*), tỷ lệ đóng góp Rule/ML/Profile và log giải trình chi tiết để điều tra viên *Ghi đè phê duyệt* hoặc *Khẳng định gian lận & Đóng băng tài khoản*.
+
+![Động cơ rủi ro và Hàng đợi ưu tiên](docs/images/13_risk_engine_queue.png)
+
+#### 14. Quản Lý Danh Sách Đen & Tinh Chỉnh Tham Số Luật / `RiskPolicy`
+Cho phép thêm/xóa IP độc hại, số thẻ và Account ID đồng bộ trực tiếp với `BlacklistRule` & `data/blacklist.txt`, đồng thời cung cấp khu vực tinh chỉnh tham số `VelocityRule` (`Max Tx`, `Window`), `HighAmountRule` (`Limit`, `Multiplier`) và bộ trọng số `RiskPolicy` (`w_rules`, `w_ml`, `w_profile`) áp dụng nóng vào `RiskEngine`.
+
+![Quản lý Danh sách đen và cấu hình tham số luật](docs/images/14_blacklist_and_policy.png)
+
+---
+
+### E. Mô Hình Học Máy, Mô Phỏng What-If & Hệ Thống Chung
+
+#### 15. Giám Sát Mô Hình Học Máy & Tập Dữ Liệu (`NativeMLPredictor`)
+Hiển thị thuật toán suy luận C++17, đường dẫn `data/model_weights.json`, `Optimal Threshold`, thống kê tập dữ liệu `data/transactions.csv` (tổng dòng, Normal, Fraud, Fraud Rate), công thức Sigmoid & Risk Fusion, trọng số 4 đặc trưng từ `FeatureExtractor`, và nút chạy `train_model.py` / nạp lại model.
+
+![Tổng quan Mô hình Học máy và Dữ liệu](docs/images/15_ml_predictor_overview.png)
+
+#### 16. Công Cụ Mô Phỏng Rủi Ro `ML Risk Simulator (What-If Sandbox)`
+Cho phép kéo thanh trượt thay đổi `amount ($)`, `velocity_count`, `geo_distance_km` và bật/tắt `is_device_risk` để tính thử giá trị $z$, xác suất $P(\text{fraud})$ và điểm rủi ro trực tiếp theo bộ trọng số thực tế đang nạp.
+
+![Công cụ mô phỏng What-If Sandbox](docs/images/16_ml_whatif_sandbox.png)
+
+#### 17. Hộp Thoại Giới Thiệu Kiến Trúc Hệ Thống (`System Overview`)
+Tóm tắt nhanh nền tảng công nghệ C++17 + Qt6 Widgets, công thức Risk Fusion, 4 luật gian lận đang kích hoạt, mô hình `NativeMLPredictor` và 2 cấu trúc dữ liệu `Deque` / `PriorityQueue`.
+
+![Hộp thoại Giới thiệu hệ thống](docs/images/17_about_system_dialog.png)
+
+#### 18. Chế Độ Giao Diện Tiếng Anh Toàn Hệ Thống (`EN / VI`)
+Minh họa toàn bộ không gian làm việc Dashboard SOC sau khi chuyển sang tiếng Anh qua nút `VI / EN` trên thanh Header.
+
+![Giao diện Dashboard SOC chế độ Tiếng Anh](docs/images/18_bilingual_english_ui.png)
 
 ---
 
