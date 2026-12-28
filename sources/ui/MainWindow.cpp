@@ -1250,21 +1250,17 @@ void MainWindow::handleDaysFilterChanged(int index) {
 
 void MainWindow::refreshRecentTable() {
     const QString filter = txtSearch_->text().trimmed();
+    const bool isVi = (I18n::instance().language() == Language::VIETNAMESE);
     tableRecent_->setRowCount(0);
 
-    int idx = 1;
-    for (const auto& tx : state_.recentTransactions) {
-        const QString combined = QString("%1 %2 %3 %4 %5")
-                                     .arg(tx.txId, tx.customerName, tx.decision, tx.location)
-                                     .arg(tx.amount, 0, 'f', 2);
-        if (!filter.isEmpty() && !combined.contains(filter, Qt::CaseInsensitive)) {
-            continue;
-        }
-
+    auto appendTxRow = [&](const QString& col0Text, const TransactionRowRecord& tx) {
         const int row = tableRecent_->rowCount();
         tableRecent_->insertRow(row);
-        tableRecent_->setItem(row, 0, makeItem(QString::number(idx++), Qt::AlignCenter, QColor(NeonTheme::TEXT_MUTED), true));
-        tableRecent_->setItem(row, 1, makeItem(tx.txId, Qt::AlignVCenter | Qt::AlignLeft, QColor(NeonTheme::NEON_CYAN), true, true));
+        tableRecent_->setItem(row, 0, makeItem(col0Text, Qt::AlignCenter, QColor(NeonTheme::TEXT_MUTED), true));
+        auto* idItem = makeItem(tx.txId, Qt::AlignVCenter | Qt::AlignLeft, QColor(NeonTheme::NEON_CYAN), true, true);
+        idItem->setData(Qt::UserRole, "TX");
+        idItem->setData(Qt::UserRole + 1, tx.txId);
+        tableRecent_->setItem(row, 1, idItem);
         tableRecent_->setItem(row, 2, makeItem(tx.timestamp, Qt::AlignCenter, QColor(NeonTheme::TEXT_SECONDARY), true));
         tableRecent_->setItem(row, 3, makeItem(QString("$%1").arg(tx.amount, 0, 'f', 2), Qt::AlignVCenter | Qt::AlignRight, QColor(NeonTheme::TEXT_PRIMARY), true, true));
         tableRecent_->setItem(row, 4, makeItem(QString("%1 / 60s").arg(tx.velocity60s), Qt::AlignCenter,
@@ -1274,6 +1270,112 @@ void MainWindow::refreshRecentTable() {
         tableRecent_->setItem(row, 6, makeItem(QString("%1%").arg(tx.mlProbability * 100.0, 0, 'f', 1), Qt::AlignCenter, QColor(NeonTheme::NEON_CYAN), true));
         tableRecent_->setItem(row, 7, makeItem(QString::number(tx.riskScore, 'f', 1), Qt::AlignCenter, NeonTheme::decisionColor(tx.decision), true, true));
         tableRecent_->setItem(row, 8, makeItem(tx.decision, Qt::AlignCenter, NeonTheme::decisionColor(tx.decision), true, true));
+    };
+
+    if (filter.isEmpty()) {
+        lblRecentTitle_->setText(TR("recent_title"));
+        lblRecentHint_->setText(TR("recent_hint"));
+        int idx = 1;
+        for (const auto& tx : state_.recentTransactions) {
+            appendTxRow(QString::number(idx++), tx);
+        }
+        return;
+    }
+
+    lblRecentTitle_->setText(isVi ? "Kết quả tìm kiếm dữ liệu" : "Data Search Results");
+
+    int custMatches = 0;
+    for (const auto& c : state_.customers) {
+        const QString combined = QString("%1 %2 %3 %4 %5 %6")
+                                     .arg(c.customerId, c.fullName, c.email, c.phone, c.city, c.riskTier);
+        if (!combined.contains(filter, Qt::CaseInsensitive)) continue;
+        custMatches++;
+        const int row = tableRecent_->rowCount();
+        tableRecent_->insertRow(row);
+        tableRecent_->setItem(row, 0, makeItem("CUST", Qt::AlignCenter, QColor(NeonTheme::NEON_CYAN), true, true));
+        auto* idItem = makeItem(c.customerId, Qt::AlignVCenter | Qt::AlignLeft, QColor(NeonTheme::NEON_CYAN), true, true);
+        idItem->setData(Qt::UserRole, "CUST");
+        idItem->setData(Qt::UserRole + 1, c.customerId);
+        tableRecent_->setItem(row, 1, idItem);
+        tableRecent_->setItem(row, 2, makeItem(c.city, Qt::AlignCenter, QColor(NeonTheme::TEXT_SECONDARY), true));
+        tableRecent_->setItem(row, 3, makeItem(c.fullName, Qt::AlignVCenter | Qt::AlignLeft, QColor(NeonTheme::TEXT_PRIMARY), true, true));
+        tableRecent_->setItem(row, 4, makeItem(QString("%1 acc").arg(state_.countAccountsForCustomer(c.customerId)), Qt::AlignCenter, QColor(NeonTheme::TEXT_PRIMARY), true));
+        tableRecent_->setItem(row, 5, makeItem(c.kycVerified ? "KYC: YES" : "KYC: NO", Qt::AlignCenter,
+                                               c.kycVerified ? QColor(NeonTheme::NEON_EMERALD) : QColor(NeonTheme::NEON_AMBER), true, true));
+        tableRecent_->setItem(row, 6, makeItem(c.phone, Qt::AlignCenter, QColor(NeonTheme::TEXT_SECONDARY), true));
+        tableRecent_->setItem(row, 7, makeItem(c.email, Qt::AlignVCenter | Qt::AlignLeft, QColor(NeonTheme::TEXT_SECONDARY), true));
+        tableRecent_->setItem(row, 8, makeItem(c.riskTier, Qt::AlignCenter,
+                                               (c.riskTier == "BANNED" || c.riskTier == "SUSPICIOUS") ? QColor(NeonTheme::NEON_CRIMSON) : QColor(NeonTheme::NEON_EMERALD), true, true));
+    }
+
+    int accMatches = 0;
+    for (const auto& a : state_.accounts) {
+        QString ownerName;
+        for (const auto& c : state_.customers) {
+            if (c.customerId == a.customerId) {
+                ownerName = c.fullName;
+                break;
+            }
+        }
+        const QString combined = QString("%1 %2 %3 %4 %5")
+                                     .arg(a.accountId, a.customerId, ownerName, a.currency, a.status);
+        if (!combined.contains(filter, Qt::CaseInsensitive)) continue;
+        accMatches++;
+        const int row = tableRecent_->rowCount();
+        tableRecent_->insertRow(row);
+        tableRecent_->setItem(row, 0, makeItem("ACC", Qt::AlignCenter, QColor(NeonTheme::NEON_AMBER), true, true));
+        auto* idItem = makeItem(a.accountId, Qt::AlignVCenter | Qt::AlignLeft, QColor(NeonTheme::NEON_AMBER), true, true);
+        idItem->setData(Qt::UserRole, "ACC");
+        idItem->setData(Qt::UserRole + 1, a.accountId);
+        tableRecent_->setItem(row, 1, idItem);
+        tableRecent_->setItem(row, 2, makeItem(a.customerId, Qt::AlignCenter, QColor(NeonTheme::TEXT_SECONDARY), true));
+        tableRecent_->setItem(row, 3, makeItem(QString("$%1").arg(a.balance, 0, 'f', 2), Qt::AlignVCenter | Qt::AlignRight, QColor(NeonTheme::TEXT_PRIMARY), true, true));
+        tableRecent_->setItem(row, 4, makeItem(ownerName.isEmpty() ? "-" : ownerName, Qt::AlignCenter, QColor(NeonTheme::TEXT_PRIMARY), true));
+        tableRecent_->setItem(row, 5, makeItem(a.currency, Qt::AlignCenter, QColor(NeonTheme::TEXT_SECONDARY), true));
+        tableRecent_->setItem(row, 6, makeItem("accounts.txt", Qt::AlignCenter, QColor(NeonTheme::TEXT_MUTED), true));
+        tableRecent_->setItem(row, 7, makeItem("-", Qt::AlignCenter, QColor(NeonTheme::TEXT_MUTED), true));
+        tableRecent_->setItem(row, 8, makeItem(a.status, Qt::AlignCenter,
+                                               a.status == "ACTIVE" ? QColor(NeonTheme::NEON_EMERALD) : QColor(NeonTheme::NEON_CRIMSON), true, true));
+    }
+
+    int txMatches = 0;
+    constexpr int kMaxTxDisplay = 200;
+    for (int i = state_.allTransactions.size() - 1; i >= 0; --i) {
+        const auto& tx = state_.allTransactions[i];
+        const QString combined = QString("%1 %2 %3 %4 %5 %6 %7 %8")
+                                     .arg(tx.txId, tx.accountId, tx.customerId, tx.customerName, tx.decision, tx.location, tx.primaryReason)
+                                     .arg(tx.amount, 0, 'f', 2);
+        if (!combined.contains(filter, Qt::CaseInsensitive)) continue;
+        txMatches++;
+        if (txMatches <= kMaxTxDisplay) {
+            appendTxRow("TX", tx);
+        }
+    }
+
+    if (custMatches == 0 && accMatches == 0 && txMatches == 0) {
+        lblRecentHint_->setText(isVi
+            ? QString("Không tìm thấy '%1' trong customers.txt, accounts.txt, transactions.csv").arg(filter)
+            : QString("No match for '%1' in customers.txt, accounts.txt, transactions.csv").arg(filter));
+        const int row = tableRecent_->rowCount();
+        tableRecent_->insertRow(row);
+        tableRecent_->setItem(row, 0, makeItem("—", Qt::AlignCenter, QColor(NeonTheme::NEON_CRIMSON), true));
+        tableRecent_->setItem(row, 1, makeItem(isVi ? "Không tìm thấy" : "Not found", Qt::AlignVCenter | Qt::AlignLeft, QColor(NeonTheme::NEON_CRIMSON), true, true));
+        tableRecent_->setItem(row, 2, makeItem(filter, Qt::AlignCenter, QColor(NeonTheme::TEXT_SECONDARY), true));
+        tableRecent_->setItem(row, 3, makeItem("-", Qt::AlignCenter, QColor(NeonTheme::TEXT_MUTED), true));
+        tableRecent_->setItem(row, 4, makeItem("-", Qt::AlignCenter, QColor(NeonTheme::TEXT_MUTED), true));
+        tableRecent_->setItem(row, 5, makeItem("-", Qt::AlignCenter, QColor(NeonTheme::TEXT_MUTED), true));
+        tableRecent_->setItem(row, 6, makeItem("-", Qt::AlignCenter, QColor(NeonTheme::TEXT_MUTED), true));
+        tableRecent_->setItem(row, 7, makeItem("-", Qt::AlignCenter, QColor(NeonTheme::TEXT_MUTED), true));
+        tableRecent_->setItem(row, 8, makeItem("MISSING", Qt::AlignCenter, QColor(NeonTheme::NEON_CRIMSON), true, true));
+    } else {
+        const QString txNote = (txMatches > kMaxTxDisplay)
+            ? QString("%1 (top %2)").arg(txMatches).arg(kMaxTxDisplay)
+            : QString::number(txMatches);
+        lblRecentHint_->setText(isVi
+            ? QString("Tìm thấy: %1 khách hàng • %2 tài khoản • %3 giao dịch (nhấn dòng để xem chi tiết)")
+                  .arg(custMatches).arg(accMatches).arg(txNote)
+            : QString("Found: %1 customers • %2 accounts • %3 transactions (click row for details)")
+                  .arg(custMatches).arg(accMatches).arg(txNote));
     }
 }
 
@@ -1320,28 +1422,110 @@ void MainWindow::refreshPriorityAlerts() {
     }
 }
 
-void MainWindow::handleSearchChanged(const QString&) {
+void MainWindow::handleSearchChanged(const QString& text) {
+    if (!text.trimmed().isEmpty() && mainStack_ && mainStack_->currentIndex() != 0 && navDashboard_) {
+        navDashboard_->click();
+    }
     refreshRecentTable();
 }
 
 void MainWindow::handleRecentTableClicked(int row, int) {
     if (row < 0 || row >= tableRecent_->rowCount()) return;
-    const QString txId = tableRecent_->item(row, 1)->text();
-    for (const auto& tx : state_.recentTransactions) {
-        if (tx.txId == txId) {
+    QTableWidgetItem* idItem = tableRecent_->item(row, 1);
+    if (!idItem) return;
+
+    const QString kind = idItem->data(Qt::UserRole).toString();
+    const QString targetId = idItem->data(Qt::UserRole + 1).toString();
+    if (kind.isEmpty() || targetId.isEmpty()) return;
+
+    if (kind == "CUST") {
+        for (const auto& c : state_.customers) {
+            if (c.customerId == targetId) {
+                QStringList accIds;
+                for (const auto& a : state_.accounts) {
+                    if (a.customerId == c.customerId) {
+                        accIds << QString("%1 ($%2 %3, %4)").arg(a.accountId).arg(a.balance, 0, 'f', 2).arg(a.currency, a.status);
+                    }
+                }
+                int txCount = 0;
+                for (const auto& tx : state_.allTransactions) {
+                    if (tx.customerId == c.customerId) txCount++;
+                }
+                QMessageBox::information(
+                    this,
+                    QString("Customer Inspection — %1").arg(c.customerId),
+                    QString("Nguồn dữ liệu: data/customers.txt\n"
+                            "Customer ID: %1\n"
+                            "Họ tên: %2\n"
+                            "Email: %3\n"
+                            "Số điện thoại: %4\n"
+                            "Thành phố: %5\n"
+                            "Mức độ rủi ro (Risk Tier): %6\n"
+                            "Xác minh KYC: %7\n"
+                            "Tài khoản liên kết (%8): %9\n"
+                            "Số giao dịch trong transactions.csv: %10")
+                        .arg(c.customerId, c.fullName, c.email, c.phone, c.city, c.riskTier,
+                             c.kycVerified ? "Đã xác minh (YES)" : "Chưa xác minh (NO)")
+                        .arg(accIds.size())
+                        .arg(accIds.isEmpty() ? "Không có" : accIds.join("; "))
+                        .arg(txCount));
+                return;
+            }
+        }
+        return;
+    }
+
+    if (kind == "ACC") {
+        for (const auto& a : state_.accounts) {
+            if (a.accountId == targetId) {
+                QString ownerName = a.customerId;
+                for (const auto& c : state_.customers) {
+                    if (c.customerId == a.customerId) {
+                        ownerName = QString("%1 (%2)").arg(c.fullName, c.customerId);
+                        break;
+                    }
+                }
+                int txCount = 0;
+                for (const auto& tx : state_.allTransactions) {
+                    if (tx.accountId == a.accountId) txCount++;
+                }
+                QMessageBox::information(
+                    this,
+                    QString("Account Inspection — %1").arg(a.accountId),
+                    QString("Nguồn dữ liệu: data/accounts.txt\n"
+                            "Account ID: %1\n"
+                            "Chủ tài khoản: %2\n"
+                            "Số dư: $%3 %4\n"
+                            "Trạng thái: %5\n"
+                            "Số giao dịch trong transactions.csv: %6")
+                        .arg(a.accountId, ownerName)
+                        .arg(a.balance, 0, 'f', 2)
+                        .arg(a.currency, a.status)
+                        .arg(txCount));
+                return;
+            }
+        }
+        return;
+    }
+
+    for (int i = state_.allTransactions.size() - 1; i >= 0; --i) {
+        const auto& tx = state_.allTransactions[i];
+        if (tx.txId == targetId) {
             QMessageBox::information(
                 this,
                 QString("Transaction Inspection — %1").arg(tx.txId),
-                QString("Mã giao dịch: %1\n"
-                        "Khách hàng: %2 (%3)\n"
-                        "Vị trí: %4\n"
-                        "Số tiền: $%5 USD\n"
-                        "Tần suất (60s): %6 | Thiết bị rủi ro: %7\n"
-                        "Xác suất ML: %8%\n"
-                        "Điểm rủi ro tổng hợp: %9 / 100\n"
-                        "Quyết định: %10\n"
-                        "Lý do: %11")
-                    .arg(tx.txId, tx.customerName, tx.customerId, tx.location)
+                QString("Nguồn dữ liệu: data/transactions.csv\n"
+                        "Mã giao dịch (tx_id): %1\n"
+                        "Tài khoản (account_id): %2\n"
+                        "Khách hàng: %3 (%4)\n"
+                        "Vị trí: %5\n"
+                        "Số tiền: $%6 USD\n"
+                        "Tần suất (60s): %7 | Thiết bị rủi ro: %8\n"
+                        "Xác suất ML: %9%\n"
+                        "Điểm rủi ro tổng hợp: %10 / 100\n"
+                        "Quyết định: %11\n"
+                        "Lý do: %12")
+                    .arg(tx.txId, tx.accountId.isEmpty() ? "-" : tx.accountId, tx.customerName, tx.customerId, tx.location)
                     .arg(tx.amount, 0, 'f', 2)
                     .arg(tx.velocity60s)
                     .arg(tx.deviceRisk ? "HIGH" : "LOW")

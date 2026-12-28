@@ -78,8 +78,8 @@ private:
         // --- Header & Sidebar ---
         vi_["app_subtitle"]       = "Phát hiện Gian lận & Quản trị Rủi ro";
         en_["app_subtitle"]       = "Fraud Detection & Risk Control";
-        vi_["ph_search"]          = "Tìm mã giao dịch, số tiền, quyết định...";
-        en_["ph_search"]          = "Filter transaction ID, amount, decision...";
+        vi_["ph_search"]          = "Tìm tx_id, account_id, customer_id, tên...";
+        en_["ph_search"]          = "Search tx_id, account_id, customer_id, name...";
         vi_["btn_about"]          = "Giới thiệu hệ thống";
         en_["btn_about"]          = "System Overview";
         vi_["engine_ready"]       = "● Engine sẵn sàng";

@@ -63,6 +63,7 @@ struct TransactionRowRecord {
     QString txId;
     QString timestamp;
     QString customerId;
+    QString accountId;
     QString customerName;
     QString location;
     double amount = 0.0;
@@ -207,6 +208,7 @@ public:
     QVector<RuleToggleRecord> rules;
     QVector<CustomerRecord> customers;
     QVector<AccountRecord> accounts;
+    QVector<TransactionRowRecord> allTransactions;
     QVector<TransactionRowRecord> recentTransactions;
     QVector<FraudAlertRecord> priorityAlerts;
     QVector<ReviewQueueItem> reviewQueue;
@@ -426,6 +428,8 @@ public:
         // Cập nhật dailyCounts và waveBuckets cho TrendChart thật
         recordTrendPoint(now, tx.decision == "APPROVE");
 
+        tx.accountId = accountId;
+        allTransactions.push_back(tx);
         recentTransactions.prepend(tx);
         if (recentTransactions.size() > 100) recentTransactions.pop_back();
 
@@ -518,6 +522,8 @@ public:
 
         recordTrendPoint(now, tx.decision == "APPROVE");
 
+        tx.accountId = accountId;
+        allTransactions.push_back(tx);
         recentTransactions.prepend(tx);
         if (recentTransactions.size() > 100) recentTransactions.pop_back();
 
@@ -877,6 +883,7 @@ private:
     }
 
     void loadTransactionsFromFile() {
+        allTransactions.clear();
         recentTransactions.clear();
         priorityAlerts.clear();
         reviewQueue.clear();
@@ -913,6 +920,7 @@ private:
 
             const QString txId = cols[0].trimmed();
             const QString custId = cols[2].trimmed();
+            const QString accId = cols[3].trimmed();
             const double amount = cols[4].toDouble();
             const qint64 epochSec = cols[6].toLongLong();
             const QString city = cols[7].trimmed();
@@ -983,6 +991,7 @@ private:
             row.txId = txId;
             row.timestamp = QDateTime::fromSecsSinceEpoch(epochSec).toString("HH:mm:ss");
             row.customerId = custId;
+            row.accountId = accId;
             row.customerName = customerNames.value(custId, custId);
             row.location = country.isEmpty() ? city : QString("%1, %2").arg(city, country);
             row.amount = amount;
@@ -997,6 +1006,7 @@ private:
                 ? QString("%1 • %2").arg(merchantName, deviceId)
                 : reasons.join(" + ");
 
+            allTransactions.push_back(row);
             tailRecent.push_back(row);
             if (tailRecent.size() > 50) tailRecent.pop_front();
 

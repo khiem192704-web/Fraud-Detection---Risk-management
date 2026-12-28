@@ -1,6 +1,2 @@
 # username|password|full_name|role|department|last_login
-<<<<<<< HEAD
-admin|admin123|Super Administrator|RISK_ADMIN|Fraud Risk Operations|2026-12-19 14:48:33
-=======
-admin|admin123|Super Administrator|RISK_ADMIN|Fraud Risk Operations|2026-12-19 14:42:48
->>>>>>> ee137ff914d7aac91ea4967ef2c4f4c5b8414725
+admin|admin123|Super Administrator|RISK_ADMIN|Fraud Risk Operations|2026-12-28 08:21:15
