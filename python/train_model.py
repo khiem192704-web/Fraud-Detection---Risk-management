@@ -62,7 +62,7 @@ class RandomForestFraudModel(BaseFraudModel):
         super().__init__("RandomForest") # để kế thừa __init__ của lớp cha
         self._clf=RandomForestClassifier(n_estimators=100,
                                          class_weight="balanced_subsample",
-                                         min_samples_leaf=3,
+                                         min_samples_leaf=3,#Số mẫu tối thiểu phải có trong mỗi node lá sau khi chia
                                          random_state=42)
     def fit(self,X,y):
         self._clf.fit(X,y)
